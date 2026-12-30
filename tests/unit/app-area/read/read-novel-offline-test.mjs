@@ -5,9 +5,24 @@ import * as cheerio from 'cheerio'
 const require = createRequire(import.meta.url)
 const readControllerUtility = require('../../../../src/app-area/read/read-controller-utility')
 const readNovelService = require('../../../../src/app-area/read/read-novel/service/read-novel-service')
+const offlineStore = require('../../../../src/app-area/read/read-novel/js/offline-store')
+const pure = offlineStore._pure
 
 const SOURCE_URL = 'https://example.com/novel/chapter-10'
 
+function chapter(url, overrides = {}) {
+    return {
+        url,
+        title: `Title for ${url}`,
+        alternativeTitles: '',
+        paragraphs: ['Para 1', 'Para 2'],
+        nextPageLink: '',
+        prevPageLink: '',
+        seriesKey: 'bookmark:1',
+        source: 'auto',
+        ...overrides
+    }
+}
 
 describe('findPrevPageLink', () => {
     it('finds a Previous Chapter link from unfluff links', () => {
@@ -127,6 +142,103 @@ describe('read-novel service client shaping', () => {
         expect(readNovelService.getSeriesKey('abc123', SOURCE_URL)).toBe('bookmark:abc123')
         expect(readNovelService.getSeriesKey('', SOURCE_URL)).toBe('https://example.com')
         expect(readNovelService.getSeriesKey(null, 'not a url')).toBe('unknown')
+    })
+})
+
+describe('offline-store pure logic', () => {
+    const ch9 = chapter('https://example.com/ch9', { nextPageLink: 'https://example.com/ch10' })
+    const ch10 = chapter('https://example.com/ch10', {
+        nextPageLink: 'https://example.com/ch11',
+        prevPageLink: 'https://example.com/ch9'
+    })
+    const ch11 = chapter('https://example.com/ch11', { nextPageLink: 'https://example.com/ch12' })
+    const ch12 = chapter('https://example.com/ch12')
+
+    it('walks the nextPageLink chain up to count', () => {
+        const map = new Map([ch9, ch10, ch11, ch12].map(c => [c.url, c]))
+        expect(pure.walkChain(map, ch10.url, 2).map(c => c.url)).toEqual([ch10.url, ch11.url])
+        expect(pure.walkChain(map, ch10.url, 5).map(c => c.url))
+            .toEqual([ch10.url, ch11.url, ch12.url])
+    })
+
+    it('stops the chain at a missing chapter', () => {
+        const map = new Map([[ch10.url, ch10]])
+        expect(pure.walkChain(map, ch10.url, 5).map(c => c.url)).toEqual([ch10.url])
+        expect(pure.walkChain(map, 'https://example.com/missing', 5)).toEqual([])
+    })
+
+    it('stops the chain on a nextPageLink loop', () => {
+        const loopA = chapter('https://example.com/a', { nextPageLink: 'https://example.com/b' })
+        const loopB = chapter('https://example.com/b', { nextPageLink: 'https://example.com/a' })
+        const map = new Map([[loopA.url, loopA], [loopB.url, loopB]])
+        expect(pure.walkChain(map, loopA.url, 10).map(c => c.url)).toEqual([loopA.url, loopB.url])
+    })
+
+    it('builds the -1/current/+2 keep-set without duplicates or blanks', () => {
+        expect(pure.computeWindowKeepUrls(ch9.url, [ch10.url], [ch11.url, ch12.url]))
+            .toEqual([ch9.url, ch10.url, ch11.url, ch12.url])
+        expect(pure.computeWindowKeepUrls(null, [ch10.url, ch10.url], ['', null]))
+            .toEqual([ch10.url])
+    })
+
+    it('prunes only auto chapters of this series outside the window', () => {
+        const records = [
+            ch9, // prev, kept
+            ch10, // current, kept
+            ch11, // +1, kept
+            ch12, // +2, kept
+            chapter('https://example.com/ch8'), // auto, outside window -> pruned
+            chapter('https://example.com/ch20', { source: 'downloaded' }), // downloaded -> kept
+            chapter('https://other.example.com/ch1', { seriesKey: 'bookmark:2' }), // other series -> kept
+            chapter('https://other.example.com/ch2', { seriesKey: 'https://other.example.com' }) // other series -> kept
+        ]
+        const keepUrls = pure.computeWindowKeepUrls(ch9.url, [ch10.url], [ch11.url, ch12.url])
+        expect(pure.selectPruneUrls(records, 'bookmark:1', keepUrls))
+            .toEqual(['https://example.com/ch8'])
+    })
+
+    it('never downgrades a downloaded chapter back to auto', () => {
+        const existing = chapter(ch10.url, { source: 'downloaded' })
+        const merged = pure.mergeRecord(existing, chapter(ch10.url, { source: 'auto' }))
+        expect(merged.source).toBe('downloaded')
+    })
+
+    it('upgrades an auto chapter when explicitly downloaded', () => {
+        const existing = chapter(ch10.url, { source: 'auto' })
+        const merged = pure.mergeRecord(existing, chapter(ch10.url, { source: 'downloaded' }))
+        expect(merged.source).toBe('downloaded')
+    })
+
+    it('finds the previous chapter from stored nextPageLink history', () => {
+        const records = [ch9, ch11]
+        expect(pure.findPrevInRecords(records, ch10.url, 'bookmark:1').url).toBe(ch9.url)
+        expect(pure.findPrevInRecords(records, 'https://example.com/ch99', 'bookmark:1')).toBeNull()
+    })
+
+    it('prefers a same-series previous chapter when several point forward', () => {
+        const otherSeriesPrev = chapter('https://example.com/other9', {
+            nextPageLink: ch10.url,
+            seriesKey: 'bookmark:2'
+        })
+        expect(pure.findPrevInRecords([otherSeriesPrev, ch9], ch10.url, 'bookmark:1').url)
+            .toBe(ch9.url)
+    })
+
+    it('summarizes downloaded vs auto counts and sizes', () => {
+        const records = [
+            chapter('https://example.com/a', { source: 'downloaded', approxBytes: 1000 }),
+            chapter('https://example.com/b', { source: 'downloaded', approxBytes: 2000 }),
+            chapter('https://example.com/c', { source: 'auto', approxBytes: 500 })
+        ]
+        expect(pure.summarize(records)).toEqual({
+            downloadedCount: 2,
+            downloadedBytes: 3000,
+            autoCount: 1,
+            autoBytes: 500,
+            totalCount: 3,
+            totalBytes: 3500
+        })
+        expect(pure.summarize([]).totalCount).toBe(0)
     })
 })
 
