@@ -8211,8 +8211,15 @@ body {
 }
 
 /* Clustered rating pins, filters, legend, detail sheet */
+/* Controls (Filter/Legend/sheet) are absolutely positioned inside this
+   wrapper, so it must wrap only the map — not the sync-button header
+   above it in the embed render view. */
 .notion-map-wrapper {
   position: relative;
+}
+
+.notion-map-wrapper > #notion-map-google-map-render {
+  height: 100%;
 }
 
 .notion-map-actions .btn, .notion-map-actions .btn-large, .notion-map-actions .btn-small {
