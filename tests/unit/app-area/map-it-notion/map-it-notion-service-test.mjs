@@ -115,9 +115,9 @@ describe('selectLocationsSinceLastSynced', () => {
         alreadySynced: { id: 'alreadySynced', lastEdited: '2026-12-29T13:00:00.000Z', synced: true }
     }
 
-    it('selects only recent unsynced rows', () => {
+    it('selects recent rows regardless of Synced (regression: checked rows edited later were missed)', () => {
         const selected = service.selectLocationsSinceLastSynced(locations, '2026-12-20T00:00:00.000Z')
-        expect(Object.keys(selected)).toEqual(['recent'])
+        expect(Object.keys(selected).sort()).toEqual(['alreadySynced', 'recent'])
     })
 
     it('selects everything when lastSyncedDate is invalid', () => {
@@ -196,5 +196,64 @@ describe('syncReport', () => {
             enriched: 1,
             aborted: false
         })
+    })
+})
+
+// Regression tests for the enrichment write-back workflow (2026-12-30):
+// a new page with a rough title + Yelp/Google URL and Synced unchecked
+// must be overwritten with the official data and marked Synced; a
+// checked row must never be renamed/re-tagged. This behaviour was
+// accidentally removed once in the clustered-pins rewrite.
+describe('enrichment write-back (regression)', () => {
+    const rough = {
+        id: 'new', title: 'bagel place', city: null, price: null,
+        tags: [], categories: [], latitude: null, longitude: null,
+        synced: false, yelpId: 'fairmount-bagel-montreal'
+    }
+    const enriched = {
+        ...rough, title: 'Fairmount Bagel', name: 'Fairmount Bagel',
+        city: 'Montreal', price: '$', tags: ['Bagels'], categories: ['Bagels'],
+        latitude: 45.5229, longitude: -73.5953
+    }
+
+    it('unchecked row with a source URL needs enrichment', () => {
+        expect(service.needsEnrichment(rough)).toBe(true)
+        expect(service.needsEnrichment({ ...rough, yelpId: null })).toBe(false)
+    })
+
+    it('checked row with coordinates does not need enrichment', () => {
+        expect(service.needsEnrichment({ ...enriched, synced: true })).toBe(false)
+    })
+
+    it('checked row missing coordinates still needs enrichment', () => {
+        expect(service.needsEnrichment({ ...rough, synced: true })).toBe(true)
+    })
+
+    it('unchecked row: write-back overwrites everything and marks Synced', () => {
+        const properties = service.notionWriteBackProperties(rough, enriched)
+        expect(properties).toEqual({
+            Name: { title: [{ type: 'text', text: { content: 'Fairmount Bagel' } }] },
+            City: { select: { name: 'Montreal' } },
+            Price: { select: { name: '$' } },
+            Tags: { multi_select: [{ name: 'Bagels' }] },
+            Latitude: { number: 45.5229 },
+            Longitude: { number: -73.5953 },
+            Synced: { checkbox: true }
+        })
+    })
+
+    it('checked row: write-back never touches Name/City/Price/Tags, only gained coordinates', () => {
+        const before = { ...enriched, title: 'My Favourite Bagels', latitude: null, longitude: null, synced: true }
+        const properties = service.notionWriteBackProperties(before, enriched)
+        expect(properties).toEqual({
+            Latitude: { number: 45.5229 },
+            Longitude: { number: -73.5953 },
+            Synced: { checkbox: true }
+        })
+    })
+
+    it('checked row with nothing gained: no write-back', () => {
+        const before = { ...enriched, synced: true }
+        expect(service.notionWriteBackProperties(before, enriched)).toBeNull()
     })
 })

@@ -269,34 +269,39 @@ router.put('/map-data/:id/cleanup', async function (req, res) {
 })
 
 /**
- * Fill in coordinates for locations that are missing them, using their
- * Yelp or Google Maps URL. Only missing fields are filled; Notion is
- * written back only for locations that gained coordinates.
- * Returns how many locations were enriched.
+ * Enrich locations from their Yelp or Google Maps URL. An unchecked
+ * (Synced = false) row is a new/rough entry: everything is overwritten
+ * with the official data and written back to Notion, then marked
+ * Synced so it is never overwritten again. A checked row is only
+ * enriched to fill missing coordinates, and only those are written
+ * back. Returns how many locations were enriched.
  */
 async function enrichLocations(apiKey, locations) {
     let enriched = 0
     for (let location of Object.values(locations)) {
-        if (mapService.hasCoordinates(location)) { continue }
-        if (!location.yelpId && !location.googleMap) { continue }
+        if (!mapService.needsEnrichment(location)) { continue }
+        const before = { ...location }
+        const overwrite = location.synced === false
 
         try {
             if (location.yelpId) {
                 let yelpRawResponse = await yelpFetchBusinessFromId(location.yelpId)
-                yelpMapYelpDataIntoLocation(yelpExtractDataForMap(yelpRawResponse.data), location)
+                yelpMapYelpDataIntoLocation(yelpExtractDataForMap(yelpRawResponse.data), location, overwrite)
             } else if (location.googleMap) {
                 let googleMap = await googleApiService.getPlaceDetailFor(location.googleMap)
-                googleMapDataIntoLocation(googleMap, location)
+                googleMapDataIntoLocation(googleMap, location, overwrite)
             }
         } catch (error) {
             console.log(`Failed enriching ${location.title}: ${error.message || error}`)
             continue
         }
 
-        if (mapService.hasCoordinates(location)) {
+        const properties = mapService.notionWriteBackProperties(before, location)
+        if (properties) {
             enriched++
+            location.synced = true
             try {
-                await notionUpdateWithLocation(apiKey, location)
+                await notionUpdateWithLocation(apiKey, location, properties)
             } catch (error) {
                 console.log(`Failed updating Notion for ${location.title}: ${error.message || error}`)
             }
@@ -380,18 +385,11 @@ async function notionFetchDataFromTable(apiKey, databaseId) {
     return { data }
 }
 
-// Write enriched coordinates back to Notion. Deliberately does not touch
-// Name/Tags/City/Price - those are the user's data in Notion.
-async function notionUpdateWithLocation(apiKey, location) {
-    let properties = {
-        Synced: { checkbox: true }
-    }
-    if (location.latitude != null) {
-        properties.Latitude = { "number": location.latitude }
-    }
-    if (location.longitude != null) {
-        properties.Longitude = { "number": location.longitude }
-    }
+// Write enrichment results back to Notion in one updatePage call.
+// Which properties are included is decided by
+// mapService.notionWriteBackProperties (overwrite everything for
+// unchecked rows, coordinates only for checked rows).
+async function notionUpdateWithLocation(apiKey, location, properties) {
 
     // Using legacy API version for backward compatibility
     const data = await notionApi.updatePage(apiKey, location.id, properties, null, notionApi.LEGACY_NOTION_VERSION)
@@ -438,19 +436,23 @@ function yelpExtractDataForMap(data) {
     return yelpObject
 }
 
-// Fill only fields the location is missing; Notion data wins.
-function yelpMapYelpDataIntoLocation(yelpObject, location) {
-    if (!location.title && yelpObject.name) {
+// Overwrite everything for unchecked rows; fill only missing fields
+// for checked rows (Notion data wins there).
+function yelpMapYelpDataIntoLocation(yelpObject, location, overwrite = false) {
+    if ((overwrite || !location.title) && yelpObject.name) {
         location.title = yelpObject.name
         location.name = yelpObject.name
         location.info = yelpObject.name
     }
-    if (location.latitude == null) { location.latitude = yelpObject.latitude ?? null }
-    if (location.longitude == null) { location.longitude = yelpObject.longitude ?? null }
-    if (!location.city) { location.city = yelpObject.city ?? null }
-    if (!location.price) { location.price = yelpObject.price ?? null }
-    if (!location.categories || location.categories.length === 0) {
-        location.categories = yelpObject.categories ?? []
+    if (overwrite || location.latitude == null) { location.latitude = yelpObject.latitude ?? location.latitude }
+    if (overwrite || location.longitude == null) { location.longitude = yelpObject.longitude ?? location.longitude }
+    if (overwrite || !location.city) { location.city = yelpObject.city ?? location.city }
+    if (overwrite || !location.price) { location.price = yelpObject.price ?? location.price }
+    if (overwrite || !location.categories || location.categories.length === 0) {
+        if (yelpObject.categories && yelpObject.categories.length > 0) {
+            location.categories = yelpObject.categories
+            location.tags = yelpObject.categories
+        }
     }
 }
 
@@ -458,26 +460,27 @@ function yelpMapYelpDataIntoLocation(yelpObject, location) {
 
 /* #region  Google Maps API */
 
-// Fill only fields the location is missing; Notion data wins.
-function googleMapDataIntoLocation(googleMap, location) {
+// Overwrite everything for unchecked rows; fill only missing fields
+// for checked rows (Notion data wins there).
+function googleMapDataIntoLocation(googleMap, location, overwrite = false) {
     if (googleMap == null) { return }
 
-    if (!location.title && googleMap.displayName != null) {
+    if ((overwrite || !location.title) && googleMap.displayName != null) {
         location.title = googleMap.displayName.text
         location.name = googleMap.displayName.text
         location.info = googleMap.displayName.text
     }
 
     if (googleMap.location != null) {
-        if (location.latitude == null) { location.latitude = googleMap.location.latitude }
-        if (location.longitude == null) { location.longitude = googleMap.location.longitude }
+        if (overwrite || location.latitude == null) { location.latitude = googleMap.location.latitude }
+        if (overwrite || location.longitude == null) { location.longitude = googleMap.location.longitude }
     }
 
-    if (!location.price) {
-        location.price = googleMapPriceLevelMap(googleMap.priceLevel)
+    if (overwrite || !location.price) {
+        location.price = googleMapPriceLevelMap(googleMap.priceLevel) ?? location.price
     }
 
-    if (!location.city && Array.isArray(googleMap.addressComponents)) {
+    if ((overwrite || !location.city) && Array.isArray(googleMap.addressComponents)) {
         const cityComponent = googleMap.addressComponents.filter(x => x.types.includes('locality'))
         if (cityComponent.length > 0) {
             location.city = cityComponent[0].longText
