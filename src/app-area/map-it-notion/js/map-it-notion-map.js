@@ -423,49 +423,95 @@ function syncReportText(action, report) {
     return `${action}: ${parts.join(" · ")}`;
 }
 
-function runSync(button, action, endpoint, confirmMessage) {
-    if (confirmMessage && !window.confirm(confirmMessage)) { return; }
+/* window.confirm() is suppressed inside cross-origin iframes (the
+   Notion embed), so Full Sync / Clean use a two-tap confirm in the
+   button itself, and results go to a status line in the header -
+   always visible in the embed, unlike a toast. */
+const CONFIRM_ARM_MS = 4000;
+let armedButton = null;
+let armedTimer = null;
+let syncRunning = false;
+
+function setSyncStatus(text, kind) {
+    const status = document.getElementById("notion-map-sync-status");
+    if (!status) { return; }
+    status.textContent = text || "";
+    status.className = "notion-map-sync-status" + (kind ? ` ${kind}` : "");
+}
+
+function disarmConfirm() {
+    if (armedTimer) { clearTimeout(armedTimer); armedTimer = null; }
+    if (armedButton) {
+        armedButton.innerHTML = armedButton.dataset.originalHtml;
+        armedButton.classList.remove("confirm-armed");
+        armedButton = null;
+    }
+}
+
+/* Returns true when the action may run: immediately for actions
+   without confirmation, or on the second tap within CONFIRM_ARM_MS. */
+function confirmTap(button, needsConfirm) {
+    if (!needsConfirm) { disarmConfirm(); return true; }
+    if (armedButton === button) { disarmConfirm(); return true; }
+    disarmConfirm();
+    armedButton = button;
+    button.dataset.originalHtml = button.innerHTML;
+    button.innerHTML = "Tap again to confirm";
+    button.classList.add("confirm-armed");
+    armedTimer = setTimeout(disarmConfirm, CONFIRM_ARM_MS);
+    return false;
+}
+
+function setActionButtonsDisabled(disabled) {
+    document.querySelectorAll(".notion-map-actions .btn").forEach(btn => {
+        btn.classList.toggle("disabled", disabled);
+    });
+}
+
+function runSync(button, action, endpoint, needsConfirm) {
+    if (syncRunning) { return; }
+    if (!confirmTap(button, needsConfirm)) { return; }
+    syncRunning = true;
     const originalHtml = button.innerHTML;
-    button.classList.add("disabled");
+    setActionButtonsDisabled(true);
     button.innerHTML = `${action} <i class="fas fa-circle-notch fa-spin"></i>`;
+    setSyncStatus(`${action} running…`);
     const mapId = $("#notion-map-id").val();
     $.ajax({
         method: "PUT",
         url: `/map-it-notion/map-data/${mapId}/${endpoint}`,
         success: async function (report) {
-            M.toast({ html: syncReportText(action, report), classes: "green lighten-1", displayLength: 6000 });
+            setSyncStatus(syncReportText(action, report), report && report.aborted ? "error" : "success");
             await reloadMapData();
         },
         error: function (error) {
             const message = (error.responseJSON && error.responseJSON.error)
                 || syncReportText(action, error.responseJSON)
                 || `${action} failed`;
-            M.toast({ html: message, classes: "red lighten-1", displayLength: 6000 });
+            setSyncStatus(message, "error");
         }
     }).always(() => {
-        button.classList.remove("disabled");
+        syncRunning = false;
+        setActionButtonsDisabled(false);
         button.innerHTML = originalHtml;
     });
 }
 
 $(document).on("click", "#notion-map-refresh-button", function () {
-    runSync(this, "Refresh", "refresh", null);
+    runSync(this, "Refresh", "refresh", false);
 });
 $(document).on("click", "#notion-map-backfill-button", function () {
-    runSync(this, "Full Sync", "backfill",
-        "Fetch all places from Notion and merge them into MongoDB? This adds missing places/fields and updates existing ones. Nothing is deleted.");
+    runSync(this, "Full Sync", "backfill", true);
 });
 $(document).on("click", "#notion-map-cleanup-button", function () {
-    runSync(this, "Clean", "cleanup",
-        "Remove map entries whose Notion row was deleted?");
+    runSync(this, "Clean", "cleanup", true);
 });
 $(document).on("click", "#notion-map-save-view-button", async function () {
-    if (!mapState.map || !mapState.map.getBounds()) { return; }
+    if (syncRunning || !mapState.map || !mapState.map.getBounds()) { return; }
+    disarmConfirm();
     const saved = await updateMapBounds(mapState.map.getBounds().toJSON());
-    M.toast({
-        html: saved ? "Map view saved" : "Could not save map view (sign in?)",
-        classes: saved ? "green lighten-1" : "red lighten-1"
-    });
+    setSyncStatus(saved ? "Map view saved" : "Could not save map view",
+        saved ? "success" : "error");
 });
 
 /* Map bounds: explicit save only, no auto-save on idle. */
