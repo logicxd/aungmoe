@@ -7,7 +7,7 @@
  */
 'use strict';
 
-var CACHE_NAME = 'read-novel-offline-v1';
+var CACHE_NAME = 'read-novel-offline-v2';
 var OFFLINE_SHELL_URL = '/read-novel/offline-shell';
 var SETUP_URL = '/read-novel';
 
@@ -27,6 +27,24 @@ var PRECACHE_URLS = [
     'https://cdnjs.cloudflare.com/ajax/libs/animate.css/3.5.2/animate.min.css'
 ];
 
+function isReaderLoginRedirect(url, response) {
+    return !!(response && response.redirected
+        && url.origin === self.location.origin
+        && url.pathname.indexOf('/read-novel') === 0);
+}
+
+function isCacheableResponse(url, response) {
+    if (!response) {
+        return false;
+    }
+    if (response.type === 'opaque') {
+        return true;
+    }
+    // The reader is login-gated. If the session expires, reader URLs
+    // redirect to /login; never store that HTML as the shell or an asset.
+    return response.ok && !isReaderLoginRedirect(url, response);
+}
+
 self.addEventListener('install', function (event) {
     event.waitUntil(
         caches.open(CACHE_NAME)
@@ -34,7 +52,14 @@ self.addEventListener('install', function (event) {
                 // Cache individually so one failed CDN asset cannot
                 // block the whole install.
                 return Promise.all(PRECACHE_URLS.map(function (url) {
-                    return cache.add(url).catch(function () { /* best-effort */ });
+                    var requestUrl = new URL(url, self.location.origin);
+                    return fetch(url, { credentials: 'same-origin' })
+                        .then(function (response) {
+                            if (isCacheableResponse(requestUrl, response)) {
+                                return cache.put(url, response);
+                            }
+                        })
+                        .catch(function () { /* best-effort */ });
                 }));
             })
             .then(function () { return self.skipWaiting(); })
@@ -108,8 +133,11 @@ self.addEventListener('fetch', function (event) {
                 return cache.match(request).then(function (cached) {
                     var networkFetch = fetch(request)
                         .then(function (response) {
-                            if (response && (response.status === 200 || response.type === 'opaque')) {
+                            if (isCacheableResponse(url, response)) {
                                 cache.put(request, response.clone());
+                            }
+                            if (isReaderLoginRedirect(url, response)) {
+                                return cached || new Response('', { status: 401 });
                             }
                             return response;
                         })

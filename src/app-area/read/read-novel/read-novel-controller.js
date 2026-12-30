@@ -14,6 +14,9 @@ var path = require('path');
 
 var route = 'read-novel'
 var loadedCheerio = null;
+// Auth first so the pages, API, service worker, offline shell, and static
+// assets are all unavailable while logged out.
+router.use(readControllerUtility.requireAuthenticatedReader(route))
 controllerUtility.setupRouterPaths(router, __dirname)
 
 router.get('/', async function (req, res) {
@@ -53,7 +56,7 @@ router.get('/offline-shell', function (req, res) {
 
 /**
  * JSON chapter batches for the browser's offline download-ahead and
- * rolling-window top-up for offline reading.
+ * rolling-window top-up. Login required, like the rest of the reader.
  * GET /read-novel/api/chapters?url=<chapterUrl>&count=<1-5>
  */
 router.get('/api/chapters', async function (req, res) {

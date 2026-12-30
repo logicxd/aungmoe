@@ -13,6 +13,8 @@ var path = require('path')
 
 var route = 'read-webtoon'
 var loadedCheerio = null;
+// Auth first so the pages and static assets are unavailable while logged out.
+router.use(readControllerUtility.requireAuthenticatedReader(route))
 controllerUtility.setupRouterPaths(router, __dirname)
 
 router.get('/', async function (req, res) {

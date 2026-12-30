@@ -5,6 +5,29 @@ var cheerio = require('cheerio');
 var BookmarkModel = require('../../database/model/Bookmark')
 /* #endregion */
 
+/* #region  Authentication */
+/**
+ * Gates an entire reader router behind login, including its setup/read
+ * pages, static assets, service worker, offline shell, and API routes.
+ * Page requests redirect to login and return to the exact reader URL after
+ * signing in; API requests get JSON instead of an HTML login redirect.
+ */
+function requireAuthenticatedReader(route) {
+    return function (req, res, next) {
+        if (typeof req.isAuthenticated === 'function' && req.isAuthenticated()) {
+            return next()
+        }
+
+        if (req.path && req.path.indexOf('/api/') === 0) {
+            return res.status(401).json({ error: 'Login required' })
+        }
+
+        var returnUrl = req.originalUrl || `/${route}`
+        return res.redirect(`/login?redirectUrl=${encodeURIComponent(returnUrl)}`)
+    }
+}
+/* #endregion */
+
 /* #region  Bookmark */
 async function updateBookmarkIfNeeded(req, bookmarkId, lastReadTitle, lastReadUrl, nextPageLink) {
     try {
@@ -324,6 +347,7 @@ function isAbsoluteLink(link) {
 /* #endregion */
 
 module.exports = {
+    requireAuthenticatedReader,
     updateBookmarkIfNeeded,
     updateBookmarkWithNextChapterInfo,
     findTextTitleWithUrl,

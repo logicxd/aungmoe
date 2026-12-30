@@ -698,7 +698,9 @@ function fetchChaptersFromApi(url, count) {
     var apiUrl = '/read-novel/api/chapters?url=' + encodeURIComponent(url) + '&count=' + count;
     return fetch(apiUrl, { credentials: 'same-origin' }).then(function (response) {
         if (!response.ok) {
-            throw new Error('Chapter fetch failed with status ' + response.status);
+            var error = new Error('Chapter fetch failed with status ' + response.status);
+            error.status = response.status;
+            throw error;
         }
         return response.json();
     });
@@ -857,7 +859,11 @@ async function downloadAhead(totalToDownload) {
         }
     } catch (error) {
         console.warn('Download ahead failed', error);
-        setDownloadProgressText('Download stopped — ' + downloaded + ' chapters downloaded. Tap again to resume.');
+        if (error && error.status === 401) {
+            setDownloadProgressText('Login expired — sign in again, then tap Download to resume.');
+        } else {
+            setDownloadProgressText('Download stopped — ' + downloaded + ' chapters downloaded. Tap again to resume.');
+        }
     } finally {
         offlineState.downloading = false;
         $('#offline-download-start, #offline-download-count').prop('disabled', false);

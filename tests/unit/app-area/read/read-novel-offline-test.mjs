@@ -242,3 +242,76 @@ describe('offline-store pure logic', () => {
     })
 })
 
+describe('reader authentication', () => {
+    function mockResponse() {
+        return {
+            statusCode: null,
+            body: null,
+            redirectUrl: null,
+            status(code) {
+                this.statusCode = code
+                return this
+            },
+            json(body) {
+                this.body = body
+                return this
+            },
+            redirect(url) {
+                this.redirectUrl = url
+                return this
+            }
+        }
+    }
+
+    it('lets authenticated reader requests through', () => {
+        const middleware = readControllerUtility.requireAuthenticatedReader('read-novel')
+        let nextCalled = false
+        middleware(
+            { isAuthenticated: () => true, path: '/', originalUrl: '/read-novel' },
+            mockResponse(),
+            () => { nextCalled = true }
+        )
+        expect(nextCalled).toBe(true)
+    })
+
+    it('redirects logged-out page requests to login and preserves the reader URL', () => {
+        const middleware = readControllerUtility.requireAuthenticatedReader('read-webtoon')
+        const res = mockResponse()
+        const originalUrl = '/read-webtoon?url=https%3A%2F%2Fexample.com%2Fchapter-1&bookmark=abc'
+        middleware(
+            { isAuthenticated: () => false, path: '/', originalUrl },
+            res,
+            () => { throw new Error('next should not be called') }
+        )
+        expect(res.redirectUrl).toBe(`/login?redirectUrl=${encodeURIComponent(originalUrl)}`)
+    })
+
+    it('returns 401 JSON for logged-out API requests instead of redirecting', () => {
+        const middleware = readControllerUtility.requireAuthenticatedReader('read-novel')
+        const res = mockResponse()
+        middleware(
+            {
+                isAuthenticated: () => false,
+                path: '/api/chapters',
+                originalUrl: '/read-novel/api/chapters?url=https%3A%2F%2Fexample.com%2Fchapter-1'
+            },
+            res,
+            () => { throw new Error('next should not be called') }
+        )
+        expect(res.statusCode).toBe(401)
+        expect(res.body).toEqual({ error: 'Login required' })
+        expect(res.redirectUrl).toBeNull()
+    })
+
+    it('treats a missing Passport auth check as logged out', () => {
+        const middleware = readControllerUtility.requireAuthenticatedReader('read-novel')
+        const res = mockResponse()
+        middleware(
+            { path: '/js/read.js', originalUrl: '/read-novel/js/read.js' },
+            res,
+            () => { throw new Error('next should not be called') }
+        )
+        expect(res.redirectUrl)
+            .toBe(`/login?redirectUrl=${encodeURIComponent('/read-novel/js/read.js')}`)
+    })
+})
