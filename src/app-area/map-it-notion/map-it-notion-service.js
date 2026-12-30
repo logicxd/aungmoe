@@ -154,8 +154,10 @@ function extractLocations(data) {
 
 /**
  * Incremental Refresh selection: rows edited since the last sync
- * (minute precision, matching the old moment-based behavior) that are
- * not yet marked Synced in Notion.
+ * (minute precision, matching the old moment-based behavior).
+ * The Synced checkbox is deliberately NOT part of selection: it marks
+ * rows already enriched (see notionWriteBackProperties), and requiring
+ * it unchecked here made Refresh miss edits to already-synced rows.
  */
 function selectLocationsSinceLastSynced(locations, lastSyncedDate) {
     const lastSynced = lastSyncedDate ? new Date(lastSyncedDate) : null;
@@ -168,8 +170,7 @@ function selectLocationsSinceLastSynced(locations, lastSyncedDate) {
     for (const [key, location] of Object.entries(locations)) {
         const edited = location.lastEdited ? new Date(location.lastEdited) : null;
         if (edited && !Number.isNaN(edited.getTime())
-            && Math.floor(edited.getTime() / 60000) >= lastSyncedMinute
-            && location.synced === false) {
+            && Math.floor(edited.getTime() / 60000) >= lastSyncedMinute) {
             selected[key] = location;
         }
     }
@@ -254,6 +255,57 @@ function syncReport(buildings, counts = {}) {
     };
 }
 
+/**
+ * Whether a location should be enriched from Yelp/Google: it has a
+ * source URL and either has not been enriched yet (Synced unchecked -
+ * the user's rough title/fields get overwritten with the official
+ * data) or is missing coordinates.
+ */
+function needsEnrichment(location) {
+    if (!location || (!location.yelpId && !location.googleMap)) { return false; }
+    return location.synced === false || !hasCoordinates(location);
+}
+
+/**
+ * Notion properties to write back after enrichment, in one updatePage
+ * call. Regression guard: an unchecked (not yet enriched) row gets
+ * EVERYTHING overwritten from Yelp/Google - Name title, City, Price,
+ * Tags, Latitude, Longitude - and is then marked Synced, so it is
+ * never overwritten again. A checked row is never renamed/re-tagged;
+ * only coordinates it gained are written. Returns null when there is
+ * nothing to write.
+ */
+function notionWriteBackProperties(before, after) {
+    if (!before || !after) { return null; }
+    const properties = {};
+
+    if (before.synced === false) {
+        if (after.title) {
+            properties.Name = { title: [{ type: "text", text: { content: after.title } }] };
+        }
+        if (after.city) { properties.City = { select: { name: after.city } }; }
+        if (after.price) { properties.Price = { select: { name: after.price } }; }
+        const tags = after.categories && after.categories.length > 0 ? after.categories : after.tags;
+        if (tags && tags.length > 0) {
+            // Notion multi-select option names cannot contain commas.
+            properties.Tags = { multi_select: tags.map(x => ({ name: String(x).replaceAll(",", " ") })) };
+        }
+        if (after.latitude != null) { properties.Latitude = { number: after.latitude }; }
+        if (after.longitude != null) { properties.Longitude = { number: after.longitude }; }
+    } else {
+        if (before.latitude == null && after.latitude != null) {
+            properties.Latitude = { number: after.latitude };
+        }
+        if (before.longitude == null && after.longitude != null) {
+            properties.Longitude = { number: after.longitude };
+        }
+    }
+
+    if (Object.keys(properties).length === 0) { return null; }
+    properties.Synced = { checkbox: true };
+    return properties;
+}
+
 module.exports = {
     RATING_BUCKETS,
     ratingBucket,
@@ -262,6 +314,8 @@ module.exports = {
     extractLocation,
     extractLocations,
     selectLocationsSinceLastSynced,
+    needsEnrichment,
+    notionWriteBackProperties,
     mergeLocations,
     cleanupBuildings,
     syncReport
