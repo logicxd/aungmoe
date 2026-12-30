@@ -15,6 +15,11 @@
             </button>
         </div>
     {{else}}
+        <div id="offline-badge" class="card-panel teal darken-2 white-text center" style="display: none;">
+            <i class="material-icons left">cloud_off</i>
+            <span id="offline-badge-text">Reading from downloaded copy</span>
+        </div>
+        <div id="chapters-container">
         {{#each chapters}}
             {{#unless @first}}
                 <div class="divider chapter-divider"></div>
@@ -29,25 +34,24 @@
                 {{/each}}
             </div>
         {{/each}}
+        </div>
         <div class="divider"></div>
         <p class="center" id="end-of-page">This is the end of the page</p>
         <div class="row">
             <div class="center">
                 {{#if bookmark }}
-                <button class="btn waves-effect waves-light" onclick="window.location.href='/bookmark'">Bookmarks
+                <button id="home-or-bookmarks-button" class="btn waves-effect waves-light" onclick="window.location.href='/bookmark'">Bookmarks
                     <i class="material-icons left">bookmarks</i>
                 </button>
                 {{else}}
-                <button class="btn waves-effect waves-light" onclick="window.location.href='/read-novel'">Home
+                <button id="home-or-bookmarks-button" class="btn waves-effect waves-light" onclick="window.location.href='/read-novel'">Home
                     <i class="material-icons left">home</i>
                 </button>
                 {{/if}}
-                {{#if nextPageLink }}
                 <input id="next-page-url" type="hidden" value="{{ nextPageLink }}">
-                <button id="next-page-button" class="btn waves-effect waves-light" onclick="nextPageClicked('{{ nextPageLink }}')">Next
+                <button id="next-page-button" class="btn waves-effect waves-light" {{#if nextPageLink }}onclick="nextPageClicked('{{ nextPageLink }}')"{{else}}style="display: none;"{{/if}}>Next
                     <i class="material-icons right">arrow_forward</i>
                 </button>
-                {{/if}}
             </div>
         </div>
         <div id="nextpage-preloader" class="center" style="display: none;">
@@ -173,9 +177,44 @@
                 <span class="helper-text">Load multiple chapters at once. Higher values mean longer initial load times.</span>
             </div>
         </div>
+        <div class="divider"></div>
+        <div class="row">
+            <div class="col s12">
+                <h6>Offline downloads</h6>
+                <p id="offline-status" class="grey-text">Checking downloaded chapters…</p>
+            </div>
+            <label class="col s12">
+                <input id="offline-autosave" type="checkbox" checked/>
+                <span>Auto-save nearby chapters (1 before, current, 2 ahead) for offline reading</span>
+            </label>
+        </div>
+        <div class="row">
+            <div class="input-field col s6">
+                <input id="offline-download-count" type="number" min="1" step="1" value="5" class="validate">
+                <label for="offline-download-count" class="active">Download next (chapters)</label>
+            </div>
+            <div class="col s6">
+                <button type="button" id="offline-download-start" class="btn-small waves-effect waves-light">Download</button>
+            </div>
+        </div>
+        <div class="row" id="offline-download-progress-row" style="display: none;">
+            <div class="col s12">
+                <p id="offline-download-progress">Downloading…</p>
+                <div class="progress">
+                    <div id="offline-download-progress-bar" class="determinate" style="width: 0%"></div>
+                </div>
+                <button type="button" id="offline-download-cancel" class="btn-small red waves-effect waves-light">Cancel download</button>
+            </div>
+        </div>
+        <div class="row">
+            <div class="col s12">
+                <button type="button" id="offline-clear-downloads" class="btn-small grey darken-1 waves-effect waves-light">Clear downloads</button>
+            </div>
+        </div>
     </div>
     <div class="modal-footer">
         <a id="apply" class="modal-close waves-effect waves-green btn-flat">Apply</a>
     </div>
 </div>
 <input id="read-bookmark-id" type="hidden" value="{{ bookmark }}"/>
+<script type="application/json" id="embedded-chapters">{{{ chaptersJson }}}</script>

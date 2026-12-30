@@ -11,7 +11,7 @@ var readControllerUtility = require('../../read-controller-utility');
 /**
  * Fetches a single chapter from the given URL
  * @param {string} url - Chapter URL to fetch
- * @returns {Promise<{title: string, alternativeTitles: string, paragraphs: string[], nextPageLink: string, html: string}>}
+ * @returns {Promise<{url: string, title: string, alternativeTitles: string, paragraphs: string[], nextPageLink: string, prevPageLink: string, html: string}>}
  */
 async function fetchSingleChapter(url) {
     const html = await rp({
@@ -27,12 +27,15 @@ async function fetchSingleChapter(url) {
     const textTitles = readControllerUtility.findTextTitle(data.title, loadedCheerio);
     const paragraphs = data.text.split('\n\n');
     const nextPageLink = readControllerUtility.findNextPageLink(data.links, loadedCheerio, url);
+    const prevPageLink = readControllerUtility.findPrevPageLink(data.links, loadedCheerio, url);
 
     return {
+        url: url,
         title: textTitles[0],
         alternativeTitles: readControllerUtility.getAlternativeTitleString(textTitles),
         paragraphs: paragraphs,
         nextPageLink: nextPageLink,
+        prevPageLink: prevPageLink,
         html: html
     };
 }
@@ -92,8 +95,64 @@ async function calculateSkipAheadUrl(startUrl, chaptersToSkip) {
 }
 /* #endregion */
 
+/* #region  Client Chapter Shaping */
+/**
+ * Clamps a requested chapter count to the supported 1-5 range.
+ * @param {*} value raw query value
+ * @returns {number}
+ */
+function clampChapterCount(value) {
+    const parsed = parseInt(value) || 1;
+    return Math.min(Math.max(parsed, 1), 5);
+}
+
+/**
+ * Shapes a fetched chapter for the browser (JSON API / embedded page data).
+ * Raw source `html` is intentionally never sent to the client.
+ * @param {Object} chapter chapter from fetchSingleChapter/fetchMultipleChapters
+ * @returns {{url: string, title: string, alternativeTitles: string, paragraphs: string[], nextPageLink: string, prevPageLink: string}}
+ */
+function toClientChapter(chapter) {
+    return {
+        url: chapter.url || '',
+        title: chapter.title || '',
+        alternativeTitles: chapter.alternativeTitles || '',
+        paragraphs: chapter.paragraphs || [],
+        nextPageLink: chapter.nextPageLink || '',
+        prevPageLink: chapter.prevPageLink || ''
+    };
+}
+
+function toClientChapters(chapters) {
+    return (chapters || []).map(toClientChapter);
+}
+
+/**
+ * Key used to scope the browser's auto-save rolling window per novel.
+ * Bookmarks identify a novel exactly; without one, fall back to the
+ * source site's origin.
+ * @param {string} bookmarkId bookmark id from the query string, if any
+ * @param {string} chapterUrl a chapter URL of the novel
+ * @returns {string}
+ */
+function getSeriesKey(bookmarkId, chapterUrl) {
+    if (bookmarkId) {
+        return `bookmark:${bookmarkId}`;
+    }
+    try {
+        return new URL(chapterUrl).origin;
+    } catch (error) {
+        return 'unknown';
+    }
+}
+/* #endregion */
+
 module.exports = {
     fetchSingleChapter,
     fetchMultipleChapters,
-    calculateSkipAheadUrl
+    calculateSkipAheadUrl,
+    clampChapterCount,
+    toClientChapter,
+    toClientChapters,
+    getSeriesKey
 };

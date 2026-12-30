@@ -12,9 +12,20 @@
             </ul>
         </div>
         <p>
-            Disclaimer: Please use this tool ethically, such as for public material content that are not monetized. 
-            The main purpose is to give additional features to enhance the reading experience. This will not store any data it extracts. 
+            Disclaimer: Please use this tool ethically, such as for public material content that are not monetized.
+            The main purpose is to give additional features to enhance the reading experience. The server will not store any data it extracts.
+            For offline reading, chapters may be stored in your own browser only (a small auto-saved window around what you are reading,
+            plus any chapters you explicitly download); you can clear downloads anytime in the reader settings.
         </p>
+        <div class="row" id="offline-continue-section" style="display: none;">
+            <div class="col s12">
+                <p id="offline-status" class="grey-text"></p>
+                <button id="offline-continue-button" class="btn waves-effect waves-light" type="button">
+                    Continue offline
+                    <i class="material-icons right">cloud_off</i>
+                </button>
+            </div>
+        </div>
         <div class="row">
             <div class="input-field col s12">
                 <input id="url" placeholder="URL of the website that contains the text" type="url" class="validate">

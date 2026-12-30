@@ -5,6 +5,29 @@ var cheerio = require('cheerio');
 var BookmarkModel = require('../../database/model/Bookmark')
 /* #endregion */
 
+/* #region  Authentication */
+/**
+ * Gates an entire reader router behind login, including its setup/read
+ * pages, static assets, service worker, offline shell, and API routes.
+ * Page requests redirect to login and return to the exact reader URL after
+ * signing in; API requests get JSON instead of an HTML login redirect.
+ */
+function requireAuthenticatedReader(route) {
+    return function (req, res, next) {
+        if (typeof req.isAuthenticated === 'function' && req.isAuthenticated()) {
+            return next()
+        }
+
+        if (req.path && req.path.indexOf('/api/') === 0) {
+            return res.status(401).json({ error: 'Login required' })
+        }
+
+        var returnUrl = req.originalUrl || `/${route}`
+        return res.redirect(`/login?redirectUrl=${encodeURIComponent(returnUrl)}`)
+    }
+}
+/* #endregion */
+
 /* #region  Bookmark */
 async function updateBookmarkIfNeeded(req, bookmarkId, lastReadTitle, lastReadUrl, nextPageLink) {
     try {
@@ -214,6 +237,92 @@ function findNextPageLinkUsingCheerio_CheckParentNodeAttributes(node) {
 }
 /* #endregion */
 
+/* #region  Previous Page URL */
+// Matches "prev" / "previous" as a word so unrelated text like "Preview"
+// does not count as a previous-chapter link.
+var prevLinkTextRegex = /(^|[^a-z])prev(ious)?([^a-z]|$)/
+
+function isPrevLinkText(text) {
+    return prevLinkTextRegex.test((text || '').toLowerCase())
+}
+
+/**
+ * Attempts to find the "Previous" page link for the given website.
+ * Best-effort mirror of findNextPageLink; returns '' when none is found.
+ * @param {string[]} unfluffLinks array of links found using unfluff
+ * @param {Object} loadedCheerio html-loaded cheerio
+ * @param {string} sourceUrl base URL of the website visiting
+ */
+function findPrevPageLink(unfluffLinks, loadedCheerio, sourceUrl) {
+    var prevPageLink = findPrevPageLinkUsingUnfluff(unfluffLinks || [])
+    prevPageLink = prevPageLink === '' ? findPrevPageLinkUsingCheerio(loadedCheerio) : prevPageLink
+    prevPageLink = turnURLIntoAbsolutePathIfNeeded(prevPageLink, sourceUrl)
+    return prevPageLink
+}
+
+function findPrevPageLinkUsingUnfluff(links) {
+    var link = '';
+    for (var i = links.length - 1; i >= 0; --i) {
+        var linkObject = links[i];
+        if (linkObject && isPrevLinkText(linkObject.text)) {
+            link = linkObject.href;
+            break;
+        }
+    }
+    return link;
+}
+
+function findPrevPageLinkUsingCheerio(loadedCheerio) {
+    if (!loadedCheerio) {
+        return '';
+    }
+    var linkContents = loadedCheerio('a').contents();
+    var link = '';
+    try {
+        for (var i = linkContents.length - 1; i >= 0; --i) {
+            var node = linkContents.get(i)
+            var foundPrevLink = isPrevLinkText(node.data)
+            foundPrevLink = foundPrevLink || findPrevPageLinkUsingCheerio_CheckForChildrenNodeData(node)
+            foundPrevLink = foundPrevLink || findPrevPageLinkUsingCheerio_CheckParentNodeAttributes(node)
+
+            if (foundPrevLink && node.parent && node.parent.attribs && node.parent.attribs.href) {
+                link = node.parent.attribs.href;
+                break;
+            }
+        }
+    } catch (error) {
+        console.error(error);
+    }
+    return link;
+}
+
+function findPrevPageLinkUsingCheerio_CheckForChildrenNodeData(node) {
+    if (!node.children) { return false; }
+
+    for (var i = 0; i < node.children.length; ++i) {
+        var childNode = node.children[i];
+
+        if (!childNode.data) {
+            continue;
+        }
+        if (isPrevLinkText(childNode.data)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function findPrevPageLinkUsingCheerio_CheckParentNodeAttributes(node) {
+    var parent = node.parent
+    var attribs = parent && parent.attribs
+    if (attribs && attribs.rel) {
+        var relTokens = attribs.rel.toLowerCase().split(/\s+/)
+        return relTokens.includes('prev') || relTokens.includes('previous')
+    }
+    return false
+}
+/* #endregion */
+
 /* #region  URL Utility */
 /**
  * Makes sure the given link is turned into an absolute URL string
@@ -238,11 +347,13 @@ function isAbsoluteLink(link) {
 /* #endregion */
 
 module.exports = {
+    requireAuthenticatedReader,
     updateBookmarkIfNeeded,
     updateBookmarkWithNextChapterInfo,
     findTextTitleWithUrl,
     findTextTitle,
     findNextPageLinkWithUrl,
     findNextPageLink,
+    findPrevPageLink,
     getAlternativeTitleString,
 }
