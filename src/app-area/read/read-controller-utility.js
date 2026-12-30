@@ -214,6 +214,92 @@ function findNextPageLinkUsingCheerio_CheckParentNodeAttributes(node) {
 }
 /* #endregion */
 
+/* #region  Previous Page URL */
+// Matches "prev" / "previous" as a word so unrelated text like "Preview"
+// does not count as a previous-chapter link.
+var prevLinkTextRegex = /(^|[^a-z])prev(ious)?([^a-z]|$)/
+
+function isPrevLinkText(text) {
+    return prevLinkTextRegex.test((text || '').toLowerCase())
+}
+
+/**
+ * Attempts to find the "Previous" page link for the given website.
+ * Best-effort mirror of findNextPageLink; returns '' when none is found.
+ * @param {string[]} unfluffLinks array of links found using unfluff
+ * @param {Object} loadedCheerio html-loaded cheerio
+ * @param {string} sourceUrl base URL of the website visiting
+ */
+function findPrevPageLink(unfluffLinks, loadedCheerio, sourceUrl) {
+    var prevPageLink = findPrevPageLinkUsingUnfluff(unfluffLinks || [])
+    prevPageLink = prevPageLink === '' ? findPrevPageLinkUsingCheerio(loadedCheerio) : prevPageLink
+    prevPageLink = turnURLIntoAbsolutePathIfNeeded(prevPageLink, sourceUrl)
+    return prevPageLink
+}
+
+function findPrevPageLinkUsingUnfluff(links) {
+    var link = '';
+    for (var i = links.length - 1; i >= 0; --i) {
+        var linkObject = links[i];
+        if (linkObject && isPrevLinkText(linkObject.text)) {
+            link = linkObject.href;
+            break;
+        }
+    }
+    return link;
+}
+
+function findPrevPageLinkUsingCheerio(loadedCheerio) {
+    if (!loadedCheerio) {
+        return '';
+    }
+    var linkContents = loadedCheerio('a').contents();
+    var link = '';
+    try {
+        for (var i = linkContents.length - 1; i >= 0; --i) {
+            var node = linkContents.get(i)
+            var foundPrevLink = isPrevLinkText(node.data)
+            foundPrevLink = foundPrevLink || findPrevPageLinkUsingCheerio_CheckForChildrenNodeData(node)
+            foundPrevLink = foundPrevLink || findPrevPageLinkUsingCheerio_CheckParentNodeAttributes(node)
+
+            if (foundPrevLink && node.parent && node.parent.attribs && node.parent.attribs.href) {
+                link = node.parent.attribs.href;
+                break;
+            }
+        }
+    } catch (error) {
+        console.error(error);
+    }
+    return link;
+}
+
+function findPrevPageLinkUsingCheerio_CheckForChildrenNodeData(node) {
+    if (!node.children) { return false; }
+
+    for (var i = 0; i < node.children.length; ++i) {
+        var childNode = node.children[i];
+
+        if (!childNode.data) {
+            continue;
+        }
+        if (isPrevLinkText(childNode.data)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function findPrevPageLinkUsingCheerio_CheckParentNodeAttributes(node) {
+    var parent = node.parent
+    var attribs = parent && parent.attribs
+    if (attribs && attribs.rel) {
+        var relTokens = attribs.rel.toLowerCase().split(/\s+/)
+        return relTokens.includes('prev') || relTokens.includes('previous')
+    }
+    return false
+}
+/* #endregion */
+
 /* #region  URL Utility */
 /**
  * Makes sure the given link is turned into an absolute URL string
@@ -244,5 +330,6 @@ module.exports = {
     findTextTitle,
     findNextPageLinkWithUrl,
     findNextPageLink,
+    findPrevPageLink,
     getAlternativeTitleString,
 }
