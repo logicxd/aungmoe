@@ -7,8 +7,8 @@ var path = require('path')
 var utility = require('../utility')
 var googleApiService = require('../../services/googleapiservice')
 var notionApi = require('../../services/notionapiservice')
+var mapService = require('./map-it-notion-service')
 var axios = require('axios')
-var moment = require('moment')
 var { body, param, validationResult } = require('express-validator')
 let yelpAPI = process.env.YELP_API
 
@@ -21,6 +21,7 @@ var mongoose = require('mongoose');
 /* #region  Set up routes */
 var route = 'map-it-notion'
 utility.setupRouterPaths(router, __dirname)
+router.use('/js/vendor', express.static(path.join(__dirname, '../../../node_modules/@googlemaps/markerclusterer/dist')))
 /* #endregion */
 
 /* #region  GET /map-it-notion */
@@ -106,8 +107,9 @@ router.get('/:id', async function (req, res) {
         title: `Map It Notion - ${notionMap.title}`,
         description: 'Map Notion database onto Google Maps',
         css: [`/${route}/css/map-it-notion.css`],
-        js: [global.js.axios, `/${route}/js/map-it-notion.js`, `/${route}/js/map-it-notion-detail.js`, `/${route}/js/map-it-notion-map.js`],
+        js: [global.js.axios, `/${route}/js/vendor/index.umd.js`, `/${route}/js/map-it-notion.js`, `/${route}/js/map-it-notion-detail.js`, `/${route}/js/map-it-notion-map.js`],
         shouldLoadGoogleMapsAPI: true,
+        isAuthenticated: req.isAuthenticated(),
         id: id
     })
 })
@@ -140,7 +142,7 @@ router.get('/render/:id', async function (req, res) {
         layout: "empty-template",
         description: 'Map Notion database onto Google Maps',
         css: [`/${route}/css/map-it-notion.css`],
-        js: [global.js.axios, `/${route}/js/map-it-notion.js`, `/${route}/js/map-it-notion-detail.js`, `/${route}/js/map-it-notion-map.js`],
+        js: [global.js.axios, `/${route}/js/vendor/index.umd.js`, `/${route}/js/map-it-notion.js`, `/${route}/js/map-it-notion-detail.js`, `/${route}/js/map-it-notion-map.js`],
         shouldLoadGoogleMapsAPI: true,
         id: id
     })
@@ -150,120 +152,178 @@ router.get('/render/:id', async function (req, res) {
 /* #region  GET /map-it-notion/map-data/{id} */
 router.get('/map-data/:id', async function (req, res) {
     let id = req.params['id']
-    let mapObjects = await mapDataForId(id)
-    return res.send(Object.values(mapObjects))
+    let notionMap = await findNotionMap(id)
+    if (!notionMap) {
+        return res.status(404).json({ error: 'Notion map not found' })
+    }
+    let buildings = notionMap.buildings ?? {}
+    let locations = Object.values(buildings)
+        .filter(location => mapService.hasCoordinates(location))
+        .sort((a, b) => (a.title || '').localeCompare(b.title || ''))
+    let report = mapService.syncReport(buildings)
+    return res.json({
+        locations: locations,
+        meta: {
+            total: report.total,
+            withCoordinates: report.withCoordinates,
+            skippedNoCoordinates: report.skippedNoCoordinates,
+            lastSyncedDate: notionMap.lastSyncedDate
+        }
+    })
 })
 /* #endregion */
 
-/* #region  PUT /map-it-notion/map-data/{id}/refresh */
+/* #region  Sync: Refresh / Force backfill / Cleanup */
 
-/// Updates everything in the database by fetching from Notion
-router.put('/map-data/:id/refresh', async function (req, res) {
+function requireAuthenticated(req, res, next) {
+    if (!req.isAuthenticated()) {
+        return res.status(403).json({ error: "You're not signed in, please sign in again." })
+    }
+    return next()
+}
+
+async function findNotionMap(id) {
+    if (!mongoose.Types.ObjectId.isValid(id)) { return null }
     try {
-        let id = req.params['id']
-        let notionMap = await NotionMapModel.findById(new mongoose.Types.ObjectId(id))
+        return await NotionMapModel.findById(new mongoose.Types.ObjectId(id))
+    } catch (error) {
+        console.error(error)
+        return null
+    }
+}
+
+async function fetchNotionLocations(notionMap) {
+    const decryptedSecretKey = notionMap.getDecryptedSecretKey()
+    let notionRawResponse = await notionFetchDataFromTable(decryptedSecretKey, notionMap.databaseId)
+    return {
+        apiKey: decryptedSecretKey,
+        locations: mapService.extractLocations(notionRawResponse.data)
+    }
+}
+
+async function saveBuildings(notionMap, buildings) {
+    notionMap.buildings = buildings
+    notionMap.markModified('buildings')
+    notionMap.lastSyncedDate = new Date()
+    await notionMap.save()
+}
+
+/// Incremental sync: only rows edited since the last sync / not yet Synced.
+router.put('/map-data/:id/refresh', requireAuthenticated, async function (req, res) {
+    try {
+        let notionMap = await findNotionMap(req.params['id'])
         if (!notionMap) {
-            throw `Notion map not found with id ${id}`
+            return res.status(404).json({ error: 'Notion map not found' })
         }
 
-        const decryptedSecretKey = notionMap.getDecryptedSecretKey()
-        let notionRawResponse = await notionFetchDataFromTable(decryptedSecretKey, notionMap.databaseId)
-        let locations = notionExtractLocations(notionRawResponse.data)
-        let locationsSinceLastSynced = getLocationsSinceLastSynced(locations, notionMap.lastSyncedDate)
-        console.log(`Locations since last synced: ${Object.keys(locationsSinceLastSynced).length}`)
+        let { apiKey, locations } = await fetchNotionLocations(notionMap)
+        let changed = mapService.selectLocationsSinceLastSynced(locations, notionMap.lastSyncedDate)
+        console.log(`Map It Notion refresh: ${Object.keys(changed).length} changed of ${Object.keys(locations).length}`)
 
-        await getInfoFromYelpIfNeeded(locationsSinceLastSynced)
-        await getInfoFromGoogleMapIfNeeded(locationsSinceLastSynced)
-        await updateNotionWithLatestInfo(decryptedSecretKey, locationsSinceLastSynced)
-        console.log(`Locations: ${Object.values(locationsSinceLastSynced).map(x => x.title)}`)
-
-        notionMap.buildings = updatedNotionMapBuildings(notionMap.buildings ?? {}, locationsSinceLastSynced)
-        notionMap.markModified('buildings')
-        notionMap.lastSyncedDate = new Date()
-        await notionMap.save()
-        return res.send(Object.values(locationsSinceLastSynced))
+        let enriched = await enrichLocations(apiKey, changed)
+        let { buildings, added, updated } = mapService.mergeLocations(notionMap.buildings ?? {}, changed)
+        await saveBuildings(notionMap, buildings)
+        return res.json(mapService.syncReport(buildings, { added, updated, enriched }))
     } catch (error) {
-        console.error(`Error updating Map it Notion ${error}`)
-        return res.send([])
+        console.error(`Error refreshing Map It Notion: ${error.stack || error}`)
+        return res.status(500).json({ error: 'Refresh failed' })
     }
 })
 
-function getLocationsSinceLastSynced(locations, lastSyncedDate) {
-    let lastSynced = moment(lastSyncedDate)
-    // lastSynced = lastSynced.subtract(1, 'month')
-    if (!lastSynced.isValid()) { return locations }
-
-    let newLocations = {}
-    for (let [key, location] of Object.entries(locations)) {
-        let date = moment(location.lastEdited)
-        if (date.isValid() && date.isSameOrAfter(lastSynced, 'minute') && location.synced === false) {
-            newLocations[location.id] = location
+/// Force backfill: fetch every Notion row and merge all of them.
+/// Additive only - never deletes, never erases MongoDB data with blanks.
+router.put('/map-data/:id/backfill', requireAuthenticated, async function (req, res) {
+    try {
+        let notionMap = await findNotionMap(req.params['id'])
+        if (!notionMap) {
+            return res.status(404).json({ error: 'Notion map not found' })
         }
-    }
-    return newLocations
-}
 
-function updatedNotionMapBuildings(notionMapBuildings, locationsSinceLastSynced) {
-    for (let [key, location] of Object.entries(locationsSinceLastSynced)) {
-        notionMapBuildings[key] = location
-    }
-    return notionMapBuildings
-}
+        let { apiKey, locations } = await fetchNotionLocations(notionMap)
+        console.log(`Map It Notion backfill: ${Object.keys(locations).length} locations from Notion`)
 
-async function updateNotionWithLatestInfo(apiKey, locationsSinceLastSynced) {
-    for (let [key, location] of Object.entries(locationsSinceLastSynced)) {
-        if (location.latitude != null && location.longitude != null) {
+        let enriched = await enrichLocations(apiKey, locations)
+        let { buildings, added, updated } = mapService.mergeLocations(notionMap.buildings ?? {}, locations)
+        await saveBuildings(notionMap, buildings)
+        return res.json(mapService.syncReport(buildings, { added, updated, enriched }))
+    } catch (error) {
+        console.error(`Error backfilling Map It Notion: ${error.stack || error}`)
+        return res.status(500).json({ error: 'Backfill failed' })
+    }
+})
+
+/// Remove anything that was previously added but was deleted in Notion.
+router.put('/map-data/:id/cleanup', requireAuthenticated, async function (req, res) {
+    try {
+        let notionMap = await findNotionMap(req.params['id'])
+        if (!notionMap) {
+            return res.status(404).json({ error: 'Notion map not found' })
+        }
+
+        let { locations } = await fetchNotionLocations(notionMap)
+        let { buildings, removed, aborted } = mapService.cleanupBuildings(notionMap.buildings ?? {}, locations)
+        if (aborted) {
+            console.error('Map It Notion cleanup aborted: Notion returned too few rows')
+            return res.status(409).json(mapService.syncReport(buildings, { aborted: true }))
+        }
+
+        await saveBuildings(notionMap, buildings)
+        return res.json(mapService.syncReport(buildings, { removed }))
+    } catch (error) {
+        console.error(`Error cleaning up Map It Notion: ${error.stack || error}`)
+        return res.status(500).json({ error: 'Cleanup failed' })
+    }
+})
+
+/**
+ * Fill in coordinates for locations that are missing them, using their
+ * Yelp or Google Maps URL. Only missing fields are filled; Notion is
+ * written back only for locations that gained coordinates.
+ * Returns how many locations were enriched.
+ */
+async function enrichLocations(apiKey, locations) {
+    let enriched = 0
+    for (let location of Object.values(locations)) {
+        if (mapService.hasCoordinates(location)) { continue }
+        if (!location.yelpId && !location.googleMap) { continue }
+
+        try {
+            if (location.yelpId) {
+                let yelpRawResponse = await yelpFetchBusinessFromId(location.yelpId)
+                yelpMapYelpDataIntoLocation(yelpExtractDataForMap(yelpRawResponse.data), location)
+            } else if (location.googleMap) {
+                let googleMap = await googleApiService.getPlaceDetailFor(location.googleMap)
+                googleMapDataIntoLocation(googleMap, location)
+            }
+        } catch (error) {
+            console.log(`Failed enriching ${location.title}: ${error.message || error}`)
+            continue
+        }
+
+        if (mapService.hasCoordinates(location)) {
+            enriched++
             try {
                 await notionUpdateWithLocation(apiKey, location)
             } catch (error) {
-                console.log(`Failed updating notion with latest info: ${error}`)
+                console.log(`Failed updating Notion for ${location.title}: ${error.message || error}`)
             }
         }
     }
+    return enriched
 }
 
-/* #endregion */
-
-/* #region  PUT /map-it-notion/map-data/{id}/cleanup */
-
-// Remove anything that was previously added but was deleted in Notion
-router.put('/map-data/:id/cleanup', async function (req, res) {
-    try {
-        let id = req.params['id']
-        let notionMap = await NotionMapModel.findById(new mongoose.Types.ObjectId(id))
-        if (!notionMap) {
-            throw `Notion map not found with id ${id}`
-        }
-
-        const decryptedSecretKey = notionMap.getDecryptedSecretKey()
-        let notionRawResponse = await notionFetchDataFromTable(decryptedSecretKey, notionMap.databaseId)
-        let locations = notionExtractLocations(notionRawResponse.data)
-
-        for (let [key, location] of Object.entries(notionMap.buildings)) {
-            if (locations[key] == null) {
-                delete notionMap.buildings[key]
-                console.log(`  Removing ${location.title}`)
-            }
-        }
-
-        notionMap.markModified('buildings')
-        notionMap.lastSyncedDate = new Date()
-        await notionMap.save()
-        return res.send([])
-    } catch (error) {
-        console.error(`Error cleaning up Map it Notion ${error}`)
-        return res.send([])
-    }
-})
 /* #endregion */
 
 /* #region  PUT /map-it-notion/map-data/{id}/bounds */
 
 /// Updates everything in the database by fetching from Notion
-router.put('/map-data/:id/bounds', async function (req, res) {
+router.put('/map-data/:id/bounds', requireAuthenticated, async function (req, res) {
     try {
         let id = req.params['id']
         let mapBounds = req.body
+        if (!mapBounds || ['north', 'south', 'east', 'west'].some(k => typeof mapBounds[k] !== 'number')) {
+            return res.status(400).json({ error: 'Invalid bounds' })
+        }
 
         let notionMap = await NotionMapModel.findById(new mongoose.Types.ObjectId(id))
         if (!notionMap) {
@@ -303,19 +363,6 @@ router.get('/map-data/:id/bounds', async function (req, res) {
 
 /* #region  Helper Methods */
 
-async function mapDataForId(id) {
-    try {
-        let notionMap = await NotionMapModel.findById(new mongoose.Types.ObjectId(id))
-        if (!notionMap) {
-            throw `Notion map not found with id ${id}`
-        }
-        return notionMap.buildings ?? {}
-    } catch (error) {
-        console.error(`Error fetching map-data for notion: ${error}`)
-        return []
-    }
-}
-
 function requiredNotionMapValidators() {
     return [
         body('title').trim().notEmpty(),
@@ -340,104 +387,17 @@ async function notionFetchDataFromTable(apiKey, databaseId) {
     return { data }
 }
 
-function notionExtractLocations(data) {
-    let mapObjects = {}
-    for (let result of data.results) {
-        let properties = result.properties
-
-        let mapObject = {
-            id: result.id,
-            latitude: properties.Latitude.number,
-            longitude: properties.Longitude.number,
-            lastEdited: new Date(result.last_edited_time),
-            synced: properties.Synced.checkbox
-        }
-
-        if (properties.Name.title != null && properties.Name.title.length > 0) {
-            mapObject.title = properties.Name.title.map(x => x.plain_text).join('')
-            mapObject.info = mapObject.title
-        }
-
-        if (properties.Yelp != null && properties.Yelp.url != null && properties.Yelp.url.length > 0) {
-            try {
-                let url = new URL(properties.Yelp.url)
-                let path = url.pathname
-                let pathSplit = path.split('/')
-                let id = pathSplit[pathSplit.length - 1]
-                mapObject.yelp = url
-                mapObject.yelpId = id
-            } catch (error) {
-                // Invalid URL
-                console.log(`Invalid Yelp url: ${error}`)
-            }
-        } else if (properties["Google Maps"] != null && properties["Google Maps"].url != null && properties["Google Maps"].url.length > 0) {
-            try {
-                let url = new URL(properties["Google Maps"].url)
-                mapObject.googleMap = url.pathname
-            } catch (error) {
-                // Invalid URL
-                console.log(`Invalid Google Maps url: ${error}`)
-            }
-        }
-
-        mapObjects[result.id] = mapObject
-    }
-    return mapObjects
-}
-
+// Write enriched coordinates back to Notion. Deliberately does not touch
+// Name/Tags/City/Price - those are the user's data in Notion.
 async function notionUpdateWithLocation(apiKey, location) {
-    let properties = {}
-
+    let properties = {
+        Synced: { checkbox: true }
+    }
     if (location.latitude != null) {
         properties.Latitude = { "number": location.latitude }
     }
     if (location.longitude != null) {
         properties.Longitude = { "number": location.longitude }
-    }
-
-    if (location.name != null) {
-        properties.Name = {
-            title: [
-                {
-                    type: "text",
-                    text: {
-                        content: location.name
-                    }
-                }
-            ]
-        }
-    }
-
-    if (location.city != null) {
-        properties.City = {
-            select: {
-                name: location.city
-            }
-        }
-    }
-
-    if (location.price != null) {
-        properties.Price = {
-            select: {
-                name: location.price
-            }
-        }
-    }
-
-    if (location.categories != null) {
-        let categories = location.categories.map(x => {
-            return {
-                name: x.replaceAll(",", " ")    // Notion does not allow commas
-            }
-        })
-
-        properties.Tags = {
-            multi_select: categories
-        }
-    }
-
-    properties.Synced = {
-        checkbox: true
     }
 
     // Using legacy API version for backward compatibility
@@ -448,19 +408,6 @@ async function notionUpdateWithLocation(apiKey, location) {
 /* #endregion */
 
 /* #region  Yelp API */
-
-async function getInfoFromYelpIfNeeded(locations) {
-    for (let [key, location] of Object.entries(locations)) {
-        // Skip: No yelp info
-        if (location.yelpId == null || location.yelpId.length == 0) {
-            continue
-        }
-
-        let yelpRawResponse = await yelpFetchBusinessFromId(location.yelpId)
-        let yelpObject = yelpExtractDataForMap(yelpRawResponse.data)
-        yelpMapYelpDataIntoLocation(yelpObject, location)
-    }
-}
 
 async function yelpFetchBusinessFromId(businessId) {
     const options = {
@@ -498,60 +445,51 @@ function yelpExtractDataForMap(data) {
     return yelpObject
 }
 
+// Fill only fields the location is missing; Notion data wins.
 function yelpMapYelpDataIntoLocation(yelpObject, location) {
-    location.name = yelpObject.name
-    location.title = location.name
-    location.info = location.name
-    location.city = yelpObject.city
-    location.latitude = yelpObject.latitude
-    location.longitude = yelpObject.longitude
-    location.categories = yelpObject.categories
-    location.price = yelpObject.price
+    if (!location.title && yelpObject.name) {
+        location.title = yelpObject.name
+        location.name = yelpObject.name
+        location.info = yelpObject.name
+    }
+    if (location.latitude == null) { location.latitude = yelpObject.latitude ?? null }
+    if (location.longitude == null) { location.longitude = yelpObject.longitude ?? null }
+    if (!location.city) { location.city = yelpObject.city ?? null }
+    if (!location.price) { location.price = yelpObject.price ?? null }
+    if (!location.categories || location.categories.length === 0) {
+        location.categories = yelpObject.categories ?? []
+    }
 }
 
 /* #endregion */
 
 /* #region  Google Maps API */
 
-async function getInfoFromGoogleMapIfNeeded(locations) {
-    for (let [key, location] of Object.entries(locations)) {
-        // Skip: Yelp is used
-        if (location.yelpId != null && location.yelpId.length > 0) {
-            continue
-        }
-
-        // Skip: Google Map URL is missing
-        if (location.googleMap == null || location.googleMap.length == 0) {
-            continue
-        }
-        
-        let googleMap = await googleApiService.getPlaceDetailFor(location.googleMap)
-        googleMapDataIntoLocation(googleMap, location)
-    }
-}
-
+// Fill only fields the location is missing; Notion data wins.
 function googleMapDataIntoLocation(googleMap, location) {
     if (googleMap == null) { return }
 
-    if (googleMap.displayName != null) {
-        location.name = googleMap.displayName.text
+    if (!location.title && googleMap.displayName != null) {
         location.title = googleMap.displayName.text
+        location.name = googleMap.displayName.text
         location.info = googleMap.displayName.text
     }
-    
-    if (googleMap.location != null) {
-        location.latitude = googleMap.location.latitude
-        location.longitude = googleMap.location.longitude    
-    }
-    
-    location.price = googleMapPriceLevelMap(googleMap.priceLevel)
 
-    const cityComponent = googleMap.addressComponents.filter(x => x.types.includes('locality'))
-    if (cityComponent != null && cityComponent.length > 0 ) {
-        location.city = cityComponent[0].longText
+    if (googleMap.location != null) {
+        if (location.latitude == null) { location.latitude = googleMap.location.latitude }
+        if (location.longitude == null) { location.longitude = googleMap.location.longitude }
     }
-    
-    // location.categories = yelpObject.categories // Not supported by Google Places
+
+    if (!location.price) {
+        location.price = googleMapPriceLevelMap(googleMap.priceLevel)
+    }
+
+    if (!location.city && Array.isArray(googleMap.addressComponents)) {
+        const cityComponent = googleMap.addressComponents.filter(x => x.types.includes('locality'))
+        if (cityComponent.length > 0) {
+            location.city = cityComponent[0].longText
+        }
+    }
 }
 
 function googleMapPriceLevelMap(priceDescription) {

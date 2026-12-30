@@ -93,3 +93,280 @@ body {
 .custom-map-control-button:hover {
     background: rgb(235, 235, 235);
 }
+/* Clustered rating pins, filters, legend, detail sheet */
+
+.notion-map-wrapper {
+    position: relative;
+}
+
+.notion-map-actions .btn {
+    margin: 0 8px 8px 0;
+}
+
+.notion-map-pin {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: #fff;
+    border: 2px solid #9ca3af;
+    border-radius: 999px;
+    padding: 2px 4px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    font: 500 12px Roboto, Arial, sans-serif;
+    color: #111827;
+    white-space: nowrap;
+    cursor: pointer;
+    transform: translateY(-50%);
+}
+
+.notion-map-pin.want-to-try {
+    box-shadow: 0 0 0 3px #2563eb, 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.notion-map-pin-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    flex: 0 0 auto;
+}
+
+.notion-map-pin-icon {
+    display: none;
+    font-size: 13px;
+    line-height: 1;
+}
+
+.notion-map-pin-label {
+    display: none;
+    padding-right: 4px;
+}
+
+#notion-map-google-map-render.show-labels {
+    .notion-map-pin-icon,
+    .notion-map-pin-label {
+        display: inline-flex;
+    }
+}
+
+.notion-map-icon-img {
+    width: 16px;
+    height: 16px;
+    object-fit: contain;
+}
+
+.notion-map-cluster {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(51, 65, 85, 0.92);
+    border: 2px solid #fff;
+    border-radius: 50%;
+    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
+    color: #fff;
+    font: 700 14px Roboto, Arial, sans-serif;
+    cursor: pointer;
+    transform: translateY(-50%);
+}
+
+.notion-map-filters {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 5;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: calc(100% - 20px);
+}
+
+.notion-map-filter-chip {
+    border: 1px solid rgba(0, 0, 0, 0.2);
+    border-radius: 999px;
+    background: #fff;
+    color: #111827;
+    padding: 5px 12px;
+    font: 500 13px Roboto, Arial, sans-serif;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    cursor: pointer;
+}
+
+.notion-map-filter-chip.active {
+    background: #334155;
+    color: #fff;
+}
+
+.notion-map-legend {
+    position: absolute;
+    left: 10px;
+    bottom: 24px;
+    z-index: 5;
+    font: 400 13px Roboto, Arial, sans-serif;
+}
+
+.notion-map-legend-toggle {
+    border: 1px solid rgba(0, 0, 0, 0.2);
+    border-radius: 4px;
+    background: #fff;
+    color: #111827;
+    padding: 5px 12px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    cursor: pointer;
+}
+
+.notion-map-legend-body {
+    display: none;
+    margin-top: 6px;
+    background: rgba(255, 255, 255, 0.95);
+    border-radius: 8px;
+    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+    padding: 10px 12px;
+}
+
+.notion-map-legend.open .notion-map-legend-body {
+    display: block;
+}
+
+.notion-map-legend-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0;
+    color: #111827;
+}
+
+.notion-map-legend-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+}
+
+.notion-map-detail-sheet {
+    position: absolute;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    z-index: 6;
+    width: min(420px, calc(100% - 24px));
+    max-height: 55%;
+    overflow-y: auto;
+    background: #fff;
+    border-radius: 16px;
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
+    padding: 16px;
+    color: #111827;
+    font-family: Roboto, Arial, sans-serif;
+}
+
+.notion-map-detail-close {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    border: 0;
+    background: transparent;
+    font-size: 16px;
+    cursor: pointer;
+    color: #6b7280;
+}
+
+.notion-map-detail-header {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding-right: 24px;
+}
+
+.notion-map-detail-icon {
+    width: 52px;
+    height: 52px;
+    border: 2px solid #9ca3af;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28px;
+    flex: 0 0 auto;
+}
+
+.notion-map-detail-icon .notion-map-icon-img {
+    width: 36px;
+    height: 36px;
+}
+
+.notion-map-detail-title {
+    font-size: 17px;
+    font-weight: 700;
+}
+
+.notion-map-detail-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 4px;
+    color: #4b5563;
+    font-size: 13px;
+}
+
+.notion-map-detail-rating {
+    color: #fff;
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-weight: 700;
+}
+
+.notion-map-detail-want {
+    color: #2563eb;
+    border: 1px solid #2563eb;
+    border-radius: 999px;
+    padding: 0 8px;
+    font-weight: 600;
+}
+
+.notion-map-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.notion-map-note-chip {
+    border: 1px solid #d1d5db;
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.notion-map-tag-chip {
+    color: #6b7280;
+    font-size: 12px;
+    padding: 2px 0;
+}
+
+.notion-map-detail-links {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+}
+
+.notion-map-detail-link {
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    padding: 6px 14px;
+    color: #111827;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.notion-map-detail-link:hover {
+    background: #f3f4f6;
+}
