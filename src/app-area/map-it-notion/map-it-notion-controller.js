@@ -175,13 +175,6 @@ router.get('/map-data/:id', async function (req, res) {
 
 /* #region  Sync: Refresh / Force backfill / Cleanup */
 
-function requireAuthenticated(req, res, next) {
-    if (!req.isAuthenticated()) {
-        return res.status(403).json({ error: "You're not signed in, please sign in again." })
-    }
-    return next()
-}
-
 async function findNotionMap(id) {
     if (!mongoose.Types.ObjectId.isValid(id)) { return null }
     try {
@@ -209,7 +202,7 @@ async function saveBuildings(notionMap, buildings) {
 }
 
 /// Incremental sync: only rows edited since the last sync / not yet Synced.
-router.put('/map-data/:id/refresh', requireAuthenticated, async function (req, res) {
+router.put('/map-data/:id/refresh', async function (req, res) {
     try {
         let notionMap = await findNotionMap(req.params['id'])
         if (!notionMap) {
@@ -232,7 +225,7 @@ router.put('/map-data/:id/refresh', requireAuthenticated, async function (req, r
 
 /// Force backfill: fetch every Notion row and merge all of them.
 /// Additive only - never deletes, never erases MongoDB data with blanks.
-router.put('/map-data/:id/backfill', requireAuthenticated, async function (req, res) {
+router.put('/map-data/:id/backfill', async function (req, res) {
     try {
         let notionMap = await findNotionMap(req.params['id'])
         if (!notionMap) {
@@ -253,7 +246,7 @@ router.put('/map-data/:id/backfill', requireAuthenticated, async function (req, 
 })
 
 /// Remove anything that was previously added but was deleted in Notion.
-router.put('/map-data/:id/cleanup', requireAuthenticated, async function (req, res) {
+router.put('/map-data/:id/cleanup', async function (req, res) {
     try {
         let notionMap = await findNotionMap(req.params['id'])
         if (!notionMap) {
@@ -317,7 +310,7 @@ async function enrichLocations(apiKey, locations) {
 /* #region  PUT /map-it-notion/map-data/{id}/bounds */
 
 /// Updates everything in the database by fetching from Notion
-router.put('/map-data/:id/bounds', requireAuthenticated, async function (req, res) {
+router.put('/map-data/:id/bounds', async function (req, res) {
     try {
         let id = req.params['id']
         let mapBounds = req.body
