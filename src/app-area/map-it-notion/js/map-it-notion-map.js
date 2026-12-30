@@ -184,9 +184,14 @@ function applyFilter(filterKey) {
         mapState.clusterer.addMarkers(visible);
     }
 
-    document.querySelectorAll(".notion-map-filter-chip").forEach(chip => {
+    document.querySelectorAll(".notion-map-filter-chip[data-filter]").forEach(chip => {
         chip.classList.toggle("active", chip.dataset.filter === filterKey);
     });
+    const toggle = document.getElementById("notion-map-filter-toggle");
+    if (toggle) {
+        toggle.textContent = filterKey === "all" ? "Filter" : `Filter: ${filter.label}`;
+        toggle.classList.toggle("active", filterKey !== "all");
+    }
 }
 
 function renderCluster({ count, position }) {
@@ -207,6 +212,16 @@ function buildMapControls(mapEl) {
     const wrapper = mapEl.parentElement;
     wrapper.classList.add("notion-map-wrapper");
 
+    const filterBox = document.createElement("div");
+    filterBox.className = "notion-map-filter-box";
+    const filterToggle = document.createElement("button");
+    filterToggle.type = "button";
+    filterToggle.className = "notion-map-filter-toggle";
+    filterToggle.id = "notion-map-filter-toggle";
+    filterToggle.textContent = "Filter";
+    filterToggle.addEventListener("click", () => filterBox.classList.toggle("open"));
+    filterBox.appendChild(filterToggle);
+
     const filters = document.createElement("div");
     filters.className = "notion-map-filters";
     for (const filter of FILTERS) {
@@ -215,10 +230,15 @@ function buildMapControls(mapEl) {
         chip.className = "notion-map-filter-chip";
         chip.dataset.filter = filter.key;
         chip.textContent = filter.label;
-        chip.addEventListener("click", () => applyFilter(filter.key));
+        chip.addEventListener("click", () => {
+            applyFilter(filter.key);
+            filterBox.classList.remove("open");
+        });
         filters.appendChild(chip);
     }
-    wrapper.appendChild(filters);
+
+    filterBox.appendChild(filters);
+    wrapper.appendChild(filterBox);
 
     const legend = document.createElement("div");
     legend.className = "notion-map-legend";
@@ -260,7 +280,7 @@ function legendRow(color, label) {
 }
 
 function updateFilterCounts() {
-    document.querySelectorAll(".notion-map-filter-chip").forEach(chip => {
+    document.querySelectorAll(".notion-map-filter-chip[data-filter]").forEach(chip => {
         const filter = FILTERS.find(f => f.key === chip.dataset.filter);
         if (!filter) { return; }
         const count = mapState.markers.filter(entry => filter.test(entry.location)).length;
@@ -432,7 +452,7 @@ $(document).on("click", "#notion-map-refresh-button", function () {
     runSync(this, "Refresh", "refresh", null);
 });
 $(document).on("click", "#notion-map-backfill-button", function () {
-    runSync(this, "Force backfill", "backfill",
+    runSync(this, "Full Sync", "backfill",
         "Fetch all places from Notion and merge them into MongoDB? This adds missing places/fields and updates existing ones. Nothing is deleted.");
 });
 $(document).on("click", "#notion-map-cleanup-button", function () {
@@ -486,9 +506,12 @@ async function getMapBounds() {
 function addPanToCurrentLocationButton(map) {
     const infoWindow = new google.maps.InfoWindow();
     const locationButton = document.createElement("button");
-    locationButton.textContent = "Pan to Current Location";
-    locationButton.classList.add("custom-map-control-button");
-    map.controls[google.maps.ControlPosition.TOP_RIGHT].push(locationButton);
+    locationButton.type = "button";
+    locationButton.title = "My location";
+    locationButton.setAttribute("aria-label", "My location");
+    locationButton.classList.add("notion-map-location-button");
+    locationButton.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#4285F4" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="#4285F4" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>';
+    map.controls[google.maps.ControlPosition.RIGHT_BOTTOM].push(locationButton);
 
     locationButton.addEventListener("click", () => {
         if (navigator.geolocation) {

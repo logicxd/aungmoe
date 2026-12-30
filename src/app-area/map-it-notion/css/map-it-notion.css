@@ -8288,15 +8288,43 @@ body {
   transform: translateY(-50%);
 }
 
-.notion-map-filters {
+.notion-map-filter-box {
   position: absolute;
   top: 10px;
   left: 10px;
   z-index: 5;
-  display: flex;
-  flex-wrap: wrap;
+}
+
+.notion-map-filter-toggle {
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  border-radius: 999px;
+  background: #fff;
+  color: #111827;
+  padding: 8px 16px;
+  font: 500 14px Roboto, Arial, sans-serif;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+}
+
+.notion-map-filter-toggle.active {
+  background: #334155;
+  color: #fff;
+}
+
+.notion-map-filters {
+  display: none;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
-  max-width: calc(100% - 20px);
+  margin-top: 6px;
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.notion-map-filter-box.open .notion-map-filters {
+  display: flex;
 }
 
 .notion-map-filter-chip {
@@ -8304,15 +8332,35 @@ body {
   border-radius: 999px;
   background: #fff;
   color: #111827;
-  padding: 5px 12px;
-  font: 500 13px Roboto, Arial, sans-serif;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  padding: 8px 14px;
+  font: 500 14px Roboto, Arial, sans-serif;
+  text-align: left;
   cursor: pointer;
+  text-decoration: none;
 }
 
 .notion-map-filter-chip.active {
   background: #334155;
   color: #fff;
+}
+
+.notion-map-location-button {
+  width: 44px;
+  height: 44px;
+  margin: 0 10px 84px 0;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.box .full-row.header.notion-map-actions {
+  flex: 0 1 auto;
+  padding: 8px 8px 0;
 }
 
 .notion-map-legend {
