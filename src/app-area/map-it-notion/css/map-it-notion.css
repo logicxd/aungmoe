@@ -8344,10 +8344,16 @@ body {
   color: #fff;
 }
 
+/* fullscreenControl: false is set in JS, but the cloud map style can
+   re-enable the button; hide it so only the location button sits bottom-right */
+.gm-fullscreen-control {
+  display: none !important;
+}
+
 .notion-map-location-button {
   width: 44px;
   height: 44px;
-  margin: 0 10px 84px 0;
+  margin: 0 10px 24px 0;
   border: 0;
   border-radius: 50%;
   background: #fff;

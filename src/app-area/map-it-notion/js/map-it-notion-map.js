@@ -4,7 +4,7 @@
 
 // Tunables (adjust after seeing it live)
 const LABEL_MIN_ZOOM = 14;
-const CLUSTER_MAX_ZOOM = 13;
+const CLUSTER_MAX_ZOOM = 18;
 const CLUSTER_RADIUS = 70;
 const LABEL_MAX_CHARS = 12;
 
@@ -101,7 +101,7 @@ function createMarker(location) {
         position: { lat: location.latitude, lng: location.longitude },
         title: location.title || "",
         content: createPinContent(location, bucket),
-        collisionBehavior: google.maps.CollisionBehavior.OPTIONAL_AND_HIDES_LOWER_PRIORITY,
+        collisionBehavior: google.maps.CollisionBehavior.REQUIRED,
         zIndex: pinZIndex(location)
     });
     marker.addListener("click", () => showDetail(location));
