@@ -7,7 +7,8 @@
  */
 'use strict';
 
-var CACHE_NAME = 'read-novel-offline-v2';
+var CACHE_NAME = 'read-novel-offline-v3';
+var CACHE_PREFIX = 'read-novel-offline-';
 var OFFLINE_SHELL_URL = '/read-novel/offline-shell';
 var SETUP_URL = '/read-novel';
 
@@ -71,7 +72,12 @@ self.addEventListener('activate', function (event) {
         caches.keys()
             .then(function (cacheNames) {
                 return Promise.all(cacheNames
-                    .filter(function (cacheName) { return cacheName !== CACHE_NAME; })
+                    // Only clean up this worker's caches. The bookmark page
+                    // has a separate cache that must survive activation.
+                    .filter(function (cacheName) {
+                        return cacheName.indexOf(CACHE_PREFIX) === 0
+                            && cacheName !== CACHE_NAME;
+                    })
                     .map(function (cacheName) { return caches.delete(cacheName); }));
             })
             .then(function () { return self.clients.claim(); })

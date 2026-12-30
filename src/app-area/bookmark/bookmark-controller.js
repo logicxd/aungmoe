@@ -20,6 +20,24 @@ var route = 'bookmark'
 utility.setupRouterPaths(router, __dirname)
 /* #endregion */
 
+/* #region  Offline Support */
+// The service worker must be served from /bookmark/sw.js (not js/) so its
+// scope can cover /bookmark. The Service-Worker-Allowed header lets the
+// client register scope '/bookmark', which also covers the bare /bookmark
+// page URL (the default scope '/bookmark/' would not).
+router.get('/sw.js', function (req, res) {
+    if (!req.isAuthenticated()) {
+        return res.status(401).send('Login required')
+    }
+    res.set({
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        'Service-Worker-Allowed': `/${route}`
+    });
+    res.sendFile(path.join(__dirname, 'js/sw.js'));
+});
+/* #endregion */
+
 /* #region  GET /bookmark */
 router.get('/', async function (req, res) {
     if (!req.isAuthenticated()) {
@@ -31,9 +49,9 @@ router.get('/', async function (req, res) {
         bookmarks = await BookmarkModel.find({ user: req.user }).sort({ modifiedDate: 'desc' }).lean()
         bookmarks = bookmarks.map(x => {
             x.id = x._id.toString()
-            x.lastReadUrlFormatted = `/read-${x.type}?url=${x.lastReadUrl}&bookmark=${x._id.toString()}`
+            x.lastReadUrlFormatted = `/read-${x.type}?url=${encodeURIComponent(x.lastReadUrl)}&bookmark=${encodeURIComponent(x._id.toString())}`
             if (x.nextChapterUrl) {
-                x.nextChapterUrlFormatted = `/read-${x.type}?url=${x.nextChapterUrl}&bookmark=${x._id.toString()}`
+                x.nextChapterUrlFormatted = `/read-${x.type}?url=${encodeURIComponent(x.nextChapterUrl)}&bookmark=${encodeURIComponent(x._id.toString())}`
             }
             return x
         })

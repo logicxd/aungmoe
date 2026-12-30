@@ -1,7 +1,29 @@
 
 $(document).ready(function () {
     $('.modal').modal();
+    registerOfflineServiceWorkers();
 });
+
+/* #region  Offline entry point */
+function registerOfflineServiceWorkers() {
+    if (!('serviceWorker' in navigator)) {
+        return;
+    }
+    // Cache this bookmark page so it can be opened offline as the entry
+    // point into downloaded chapters.
+    navigator.serviceWorker.register('/bookmark/sw.js', { scope: '/bookmark' })
+        .catch(function (error) {
+            console.warn('Bookmark offline service worker registration failed', error);
+        });
+    // Also warm the novel reader shell/assets from here, so going offline
+    // before ever opening the novel page still leaves a usable reader.
+    // Downloaded/auto-saved chapter text itself lives in IndexedDB.
+    navigator.serviceWorker.register('/read-novel/sw.js', { scope: '/read-novel' })
+        .catch(function (error) {
+            console.warn('Novel offline service worker registration failed', error);
+        });
+}
+/* #endregion */
 
 /* #region  "Check Updates" button */
 $('#bookmark-check-updates-button').click(() => {
