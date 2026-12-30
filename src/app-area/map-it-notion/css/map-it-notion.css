@@ -8226,6 +8226,25 @@ body {
   margin: 0 8px 8px 0;
 }
 
+/* Two-tap confirm state (window.confirm is blocked in the Notion embed) */
+.notion-map-actions .btn.confirm-armed, .notion-map-actions .confirm-armed.btn-large, .notion-map-actions .confirm-armed.btn-small {
+  background-color: #c62828;
+}
+
+/* Sync result line in the header, always visible in the embed */
+.notion-map-sync-status {
+  display: inline-block;
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+  vertical-align: middle;
+}
+.notion-map-sync-status.success {
+  color: #2e7d32;
+}
+.notion-map-sync-status.error {
+  color: #c62828;
+}
+
 .notion-map-pin {
   display: inline-flex;
   align-items: center;
