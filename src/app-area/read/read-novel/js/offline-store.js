@@ -13,7 +13,9 @@
     'use strict';
 
     var DB_NAME = 'read-novel-offline';
-    var DB_VERSION = 1;
+    // Version 2 so a database accidentally created empty by a service-worker
+    // cache check still gets its object store created on upgrade.
+    var DB_VERSION = 2;
     var STORE_NAME = 'chapters';
 
     /* #region  Pure logic (unit-testable, no IndexedDB) */

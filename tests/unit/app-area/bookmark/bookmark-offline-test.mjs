@@ -83,4 +83,13 @@ describe('bookmark offline entry point', () => {
         expect(novelSw).toContain("var CACHE_PREFIX = 'read-novel-offline-'")
         expect(novelSw).toContain('cacheName.indexOf(CACHE_PREFIX) === 0')
     })
+
+    it('has no Continue offline button on bookmark or novel setup pages', () => {
+        const bookmarkView = readRepoFile('src/app-area/bookmark/view/bookmark.handlebars')
+        const setupView = readRepoFile('src/app-area/read/read-novel/view/read-setup.handlebars')
+        const readJs = readRepoFile('src/app-area/read/read-novel/js/read.js')
+        expect(bookmarkView).not.toContain('Continue offline')
+        expect(setupView).not.toContain('Continue offline')
+        expect(readJs).not.toContain('offline-continue')
+    })
 })

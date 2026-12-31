@@ -55,6 +55,45 @@ router.get('/offline-shell', function (req, res) {
 });
 
 /**
+ * Lightweight login check for the service worker. Before serving a cached
+ * chapter while online, the worker checks this so an expired session still
+ * goes through the normal login redirect instead of bypassing auth.
+ * The router auth middleware returns 401 JSON for this API path when logged out.
+ */
+router.get('/api/auth-check', function (req, res) {
+    res.set('Cache-Control', 'no-store');
+    res.status(204).end();
+});
+
+/**
+ * Bookmark progress sync for cache-rendered chapters. Serving from cache
+ * bypasses the server-rendered page that normally updates the bookmark, so
+ * the client posts the cached chapter's title/next link here while online.
+ * Ownership is checked in updateBookmarkIfNeeded.
+ */
+router.post('/api/bookmark-progress', async function (req, res) {
+    const body = req.body || {};
+    const bookmarkId = typeof body.bookmark === 'string' ? body.bookmark : '';
+    const url = typeof body.url === 'string' ? body.url : '';
+    const title = typeof body.title === 'string' && body.title ? body.title : 'Next Chapter';
+    const nextPageLink = typeof body.nextPageLink === 'string' ? body.nextPageLink : '';
+
+    if (!bookmarkId || !isHttpUrl(url) || (nextPageLink && !isHttpUrl(nextPageLink))) {
+        res.status(400).json({ error: 'A bookmark id and valid http(s) chapter url are required' });
+        return;
+    }
+
+    const updated = await readControllerUtility.updateBookmarkIfNeeded(
+        req,
+        bookmarkId,
+        title,
+        url,
+        nextPageLink
+    );
+    res.status(updated ? 204 : 404).end();
+});
+
+/**
  * JSON chapter batches for the browser's offline download-ahead and
  * rolling-window top-up. Login required, like the rest of the reader.
  * GET /read-novel/api/chapters?url=<chapterUrl>&count=<1-5>
