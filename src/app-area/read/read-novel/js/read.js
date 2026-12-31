@@ -122,6 +122,13 @@ $('#apply').click(() => {
     var settings = saveSettings();
     if (settings.urlChanged) {
         changePage(settings.url);
+        return;
+    }
+    // Turning use-cache off on a cache-rendered page reloads fresh online,
+    // which is the escape hatch if the cached chapter looks wrong.
+    if (!isOfflineUseCacheEnabled() && offlineState.fromCache && navigator.onLine) {
+        window.location.reload();
+        return;
     }
     autoscrollIfEnabled();
 });
@@ -153,10 +160,14 @@ function saveSettings() {
     localStorage.setItem('autoscrollTTSRate', settings.autoscrollTTSRate);
     localStorage.setItem('selectedVoice', settings.selectedVoice);
     localStorage.setItem('chaptersPerPage', settings.chaptersPerPage);
-    // The auto-save toggle only exists in the reader settings modal;
-    // don't let the setup page (which lacks it) turn auto-save off.
+    // The offline toggles only exist in the reader settings modal;
+    // don't let the setup page (which lacks them) turn them off.
     if ($('#offline-autosave').length) {
         localStorage.setItem('offlineAutoSave', $('#offline-autosave').is(':checked'));
+    }
+    if ($('#offline-use-cache').length) {
+        localStorage.setItem('offlineUseCache', $('#offline-use-cache').is(':checked'));
+        syncUseCacheSetting();
     }
 
     global.isAutoScrolling = settings.autoscrollRead || settings.autoscrollTTS;
@@ -179,6 +190,7 @@ function updateDefaultValues() {
         $('#chapters-per-page').val('1')
     }
     $('#offline-autosave').prop('checked', isOfflineAutoSaveEnabled());
+    $('#offline-use-cache').prop('checked', isOfflineUseCacheEnabled());
     updateStateOfValues();
 }
 
@@ -469,12 +481,54 @@ var offlineState = {
     currentUrl: '',
     nextPageLink: '',
     downloading: false,
-    cancelDownload: false
+    cancelDownload: false,
+    fromCache: false
 };
 
 function isOfflineAutoSaveEnabled() {
     // Default on; only an explicit 'false' disables it.
     return localStorage.getItem('offlineAutoSave') !== 'false';
+}
+
+function isOfflineUseCacheEnabled() {
+    // Default on; only an explicit 'false' disables it. When off, online
+    // navigations always fetch fresh; offline still uses downloaded copies.
+    return localStorage.getItem('offlineUseCache') !== 'false';
+}
+
+function syncUseCacheSetting() {
+    // Mirror the toggle into Cache Storage for the service worker, which
+    // cannot read localStorage when deciding cache-first navigations.
+    if (!('caches' in window)) {
+        return Promise.resolve();
+    }
+    return caches.open('read-novel-settings-v1')
+        .then(function (cache) {
+            return cache.put(
+                '/read-novel/use-cache-setting',
+                new Response(String(isOfflineUseCacheEnabled()), {
+                    headers: { 'Content-Type': 'text/plain' }
+                })
+            );
+        })
+        .catch(function () { /* setting still applies via localStorage UI */ });
+}
+
+function syncBookmarkProgressFromCache() {
+    if (!navigator.onLine || !offlineState.bookmark || offlineState.chapters.length === 0) {
+        return;
+    }
+    fetch('/read-novel/api/bookmark-progress', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            bookmark: offlineState.bookmark,
+            url: offlineState.currentUrl,
+            title: offlineState.chapters[0].title || '',
+            nextPageLink: offlineState.nextPageLink || ''
+        })
+    }).catch(function () { /* bookmark catches up on next online page load */ });
 }
 
 function offlineStore() {
@@ -520,6 +574,7 @@ function parseEmbeddedChapters() {
 
 function initOffline() {
     registerOfflineServiceWorker();
+    syncUseCacheSetting();
     bindOfflineControls();
 
     var params = new URLSearchParams(window.location.search);
@@ -544,7 +599,7 @@ function initOffline() {
     }
 
     if (urlParam && document.getElementById('chapters-container')) {
-        // Offline shell (service worker fallback) or online fetch failure:
+        // Cache-first shell, offline shell, or online fetch failure:
         // render from IndexedDB if we have the chapter.
         offlineState.bookmark = params.get('bookmark') || (embedded && embedded.bookmark) || '';
         offlineState.currentUrl = urlParam;
@@ -560,10 +615,18 @@ function initOffline() {
 
         renderChaptersFromCache(urlParam, chaptersPerPage).then(function (rendered) {
             if (rendered) {
+                offlineState.fromCache = true;
                 rememberOfflinePosition(urlParam, offlineState.bookmark);
                 showOfflineBadge(fetchFailed
                     ? 'Could not fetch online — reading downloaded copy'
                     : 'Reading from downloaded copy');
+                // Cache-rendering bypasses the server page that normally
+                // updates bookmark progress and tops up the rolling window.
+                syncBookmarkProgressFromCache();
+                if (isOfflineAutoSaveEnabled()) {
+                    maintainRollingWindow(offlineState.chapters, offlineState.seriesKey)
+                        .catch(function (error) { console.warn('Auto-save window failed', error); });
+                }
             } else {
                 showChapterNotAvailable(fetchFailed);
             }
@@ -573,7 +636,6 @@ function initOffline() {
     }
 
     // Setup page.
-    initOfflineContinueSection();
     updateOfflineStatus();
 }
 
@@ -622,36 +684,10 @@ function bindOfflineControls() {
                 .catch(function (error) { console.warn('Auto-save window failed', error); });
         }
     });
-    $('#offline-continue-button').click(function () {
-        var currentPageLink = localStorage.getItem('currentPageLink');
-        if (!currentPageLink) {
-            return;
-        }
-        var href = '/read-novel?url=' + encodeURIComponent(currentPageLink);
-        var bookmarkId = localStorage.getItem('offlineBookmarkId');
-        if (bookmarkId) {
-            href += '&bookmark=' + encodeURIComponent(bookmarkId);
-        }
-        href += '&chaptersPerPage=' + (localStorage.getItem('chaptersPerPage') || '1');
-        window.location.href = href;
+    $('#offline-use-cache').change(function () {
+        localStorage.setItem('offlineUseCache', $(this).is(':checked'));
+        syncUseCacheSetting();
     });
-}
-
-function initOfflineContinueSection() {
-    var store = offlineStore();
-    var currentPageLink = localStorage.getItem('currentPageLink');
-    if (!store || !currentPageLink || !$('#offline-continue-section').length) {
-        return;
-    }
-    Promise.all([store.countAndSize(), store.getChapter(currentPageLink)])
-        .then(function (results) {
-            var summary = results[0];
-            var currentChapter = results[1];
-            if (summary.downloadedCount > 0 || currentChapter) {
-                $('#offline-continue-section').show();
-            }
-        })
-        .catch(function () { /* section stays hidden */ });
 }
 
 function formatOfflineBytes(bytes) {

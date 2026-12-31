@@ -1,12 +1,27 @@
 import { describe, it, expect } from 'vitest'
 import { createRequire } from 'module'
+import fs from 'fs'
+import path from 'path'
+import { fileURLToPath } from 'url'
 import * as cheerio from 'cheerio'
 
 const require = createRequire(import.meta.url)
 const readControllerUtility = require('../../../../src/app-area/read/read-controller-utility')
 const readNovelService = require('../../../../src/app-area/read/read-novel/service/read-novel-service')
+const readNovelRouter = require('../../../../src/app-area/read/read-novel/read-novel-controller')
 const offlineStore = require('../../../../src/app-area/read/read-novel/js/offline-store')
 const pure = offlineStore._pure
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..')
+
+function readRepoFile(relativePath) {
+    return fs.readFileSync(path.join(repoRoot, relativePath), 'utf8')
+}
+
+function findRouteHandler(router, routePath, method) {
+    const layer = router.stack.find(layer =>
+        layer.route && layer.route.path === routePath && layer.route.methods[method])
+    return layer && layer.route.stack[0].handle
+}
 
 const SOURCE_URL = 'https://example.com/novel/chapter-10'
 
@@ -313,5 +328,70 @@ describe('reader authentication', () => {
         )
         expect(res.redirectUrl)
             .toBe(`/login?redirectUrl=${encodeURIComponent('/read-novel/js/read.js')}`)
+    })
+})
+
+describe('use cached chapters setting', () => {
+    function mockApiResponse() {
+        return {
+            statusCode: null,
+            body: null,
+            headers: null,
+            ended: false,
+            status(code) {
+                this.statusCode = code
+                return this
+            },
+            json(body) {
+                this.body = body
+                return this
+            },
+            set(name, value) {
+                this.headers = { [name]: value }
+                return this
+            },
+            end() {
+                this.ended = true
+                return this
+            }
+        }
+    }
+
+    it('exposes a lightweight auth-check endpoint for the service worker', () => {
+        const handler = findRouteHandler(readNovelRouter, '/api/auth-check', 'get')
+        const res = mockApiResponse()
+        handler({}, res)
+        expect(res.statusCode).toBe(204)
+        expect(res.headers).toEqual({ 'Cache-Control': 'no-store' })
+        expect(res.ended).toBe(true)
+    })
+
+    it('rejects invalid bookmark-progress payloads', async () => {
+        const handler = findRouteHandler(readNovelRouter, '/api/bookmark-progress', 'post')
+        const res = mockApiResponse()
+        await handler({ body: { bookmark: '', url: 'not-a-url' } }, res)
+        expect(res.statusCode).toBe(400)
+        expect(res.body.error).toContain('bookmark id')
+    })
+
+    it('defaults use-cache on and mirrors it for the service worker', () => {
+        const readView = readRepoFile('src/app-area/read/read-novel/view/read.handlebars')
+        const readJs = readRepoFile('src/app-area/read/read-novel/js/read.js')
+        expect(readView).toContain('id="offline-use-cache" type="checkbox" checked')
+        expect(readView).toContain('Use cached chapters when available')
+        expect(readJs).toContain("localStorage.getItem('offlineUseCache') !== 'false'")
+        expect(readJs).toContain("caches.open('read-novel-settings-v1')")
+        expect(readJs).toContain("'/read-novel/use-cache-setting'")
+        expect(readJs).toContain("fetch('/read-novel/api/bookmark-progress'")
+    })
+
+    it('service worker serves cached chains only after auth and setting checks', () => {
+        const sw = readRepoFile('src/app-area/read/read-novel/js/sw.js')
+        expect(sw).toContain("var CACHE_NAME = 'read-novel-offline-v4'")
+        expect(sw).toContain("var AUTH_CHECK_URL = '/read-novel/api/auth-check'")
+        expect(sw).toContain('function isUseCacheEnabled()')
+        expect(sw).toContain('function hasCachedChapterChain(startUrl, count)')
+        expect(sw).toContain("authState === 'unauthorized'")
+        expect(sw).toContain('return networkFirstNavigation(request, url)')
     })
 })

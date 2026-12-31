@@ -31,19 +31,26 @@ function requireAuthenticatedReader(route) {
 /* #region  Bookmark */
 async function updateBookmarkIfNeeded(req, bookmarkId, lastReadTitle, lastReadUrl, nextPageLink) {
     try {
-        if (!req.isAuthenticated() || !bookmarkId) { return }
+        if (!req.isAuthenticated() || !bookmarkId || !req.user) { return false }
 
         let bookmark = await BookmarkModel.findById(bookmarkId)
         if (!bookmark) {
-            return
+            return false
+        }
+
+        const userId = req.user._id || req.user.id
+        if (!userId || String(bookmark.user) !== String(userId)) {
+            return false
         }
 
         // This works but I want to reduce API hits so will replace it with static chapter
         // const nextPageTitle = await findTextTitleWithUrl(nextPageLink)
         const nextPageTitle = 'Next Chapter'
         await updateBookmark(bookmark, lastReadTitle, lastReadUrl, nextPageTitle, nextPageLink)
+        return true
     } catch (error) {
         console.error(error)
+        return false
     }
 }
 
