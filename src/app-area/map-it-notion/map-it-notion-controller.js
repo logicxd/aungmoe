@@ -151,6 +151,7 @@ router.get('/render/:id', async function (req, res) {
 
 /* #region  GET /map-it-notion/map-data/{id} */
 router.get('/map-data/:id', async function (req, res) {
+    res.set('Cache-Control', 'no-store')
     let id = req.params['id']
     let notionMap = await findNotionMap(id)
     if (!notionMap) {
@@ -219,7 +220,7 @@ router.put('/map-data/:id/refresh', async function (req, res) {
         return res.json(mapService.syncReport(buildings, { added, updated, enriched }))
     } catch (error) {
         console.error(`Error refreshing Map It Notion: ${error.stack || error}`)
-        return res.status(500).json({ error: 'Refresh failed' })
+        return res.status(500).json({ error: 'Sync failed' })
     }
 })
 
