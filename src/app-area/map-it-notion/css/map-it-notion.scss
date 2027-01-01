@@ -115,19 +115,30 @@ body {
     background-color: #c62828;
 }
 
-/* Sync result line in the header, always visible in the embed */
+/* Sync result line in the header, always visible in the embed.
+   Dark pill with light text so it stays readable on dark headers
+   (Notion dark mode) as well as light ones. */
 .notion-map-sync-status {
     display: inline-block;
     margin: 0 0 8px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(17, 24, 39, 0.92);
+    color: #f9fafb;
     font-size: 0.9rem;
+    font-weight: 600;
     vertical-align: middle;
 
+    &:empty {
+        display: none;
+    }
+
     &.success {
-        color: #2e7d32;
+        color: #7ee2a8;
     }
 
     &.error {
-        color: #c62828;
+        color: #fda4af;
     }
 }
 

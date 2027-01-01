@@ -66,7 +66,13 @@ async function renderMap() {
         mapEl.classList.toggle("show-labels", map.getZoom() >= LABEL_MIN_ZOOM);
     });
 
-    const [data, bounds] = await Promise.all([fetchMapData(), getMapBounds()]);
+    const [data, bounds] = await Promise.all([
+        fetchMapData().catch(error => {
+            console.error(`Error fetching map data: ${error}`);
+            return { locations: [], meta: null };
+        }),
+        getMapBounds()
+    ]);
     setLocations(data.locations);
     fitMapToData(data.locations, bounds);
     mapEl.classList.toggle("show-labels", map.getZoom() >= LABEL_MIN_ZOOM);
@@ -385,16 +391,19 @@ function addDetailLink(container, label, url) {
 
 async function fetchMapData() {
     const mapId = $("#notion-map-id").val();
-    try {
-        const res = await axios({ method: "GET", url: `/map-it-notion/map-data/${mapId}` });
-        if (Array.isArray(res.data)) {
-            return { locations: res.data, meta: null };
-        }
-        return res.data;
-    } catch (error) {
-        console.error(`Error fetching map data: ${error}`);
-        return { locations: [], meta: null };
+    /* Cache-bust: webviews (Notion embed) may serve a stale GET from
+       cache, which made Sync look like it did not update the map
+       until the page was reloaded. */
+    const res = await axios({
+        method: "GET",
+        url: `/map-it-notion/map-data/${mapId}`,
+        params: { _: Date.now() },
+        headers: { "Cache-Control": "no-cache" }
+    });
+    if (Array.isArray(res.data)) {
+        return { locations: res.data, meta: null };
     }
+    return res.data;
 }
 
 async function reloadMapData() {
@@ -403,7 +412,12 @@ async function reloadMapData() {
         mapState.clusterer.clearMarkers();
         mapState.clusterer = null;
     }
+    for (const entry of mapState.markers) {
+        entry.marker.map = null;
+    }
+    mapState.markers = [];
     setLocations(data.locations);
+    return data.locations.length;
 }
 
 function syncReportText(action, report) {
@@ -481,8 +495,13 @@ function runSync(button, action, endpoint, needsConfirm) {
         method: "PUT",
         url: `/map-it-notion/map-data/${mapId}/${endpoint}`,
         success: async function (report) {
-            setSyncStatus(syncReportText(action, report), report && report.aborted ? "error" : "success");
-            await reloadMapData();
+            try {
+                await reloadMapData();
+                setSyncStatus(syncReportText(action, report), report && report.aborted ? "error" : "success");
+            } catch (error) {
+                console.error(`Error reloading map data: ${error}`);
+                setSyncStatus(`${action} done, but reloading the map failed - reload the page`, "error");
+            }
         },
         error: function (error) {
             const message = (error.responseJSON && error.responseJSON.error)
@@ -498,7 +517,7 @@ function runSync(button, action, endpoint, needsConfirm) {
 }
 
 $(document).on("click", "#notion-map-refresh-button", function () {
-    runSync(this, "Refresh", "refresh", false);
+    runSync(this, "Sync", "refresh", false);
 });
 $(document).on("click", "#notion-map-backfill-button", function () {
     runSync(this, "Full Sync", "backfill", true);
