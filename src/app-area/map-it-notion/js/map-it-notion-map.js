@@ -407,7 +407,9 @@ async function fetchMapData() {
 }
 
 async function reloadMapData() {
+    console.log("[sync] reloadMapData fetch start");
     const data = await fetchMapData();
+    console.log(`[sync] reloadMapData fetch done, ${data.locations.length} locations`);
     if (mapState.clusterer) {
         mapState.clusterer.clearMarkers();
         mapState.clusterer = null;
@@ -489,14 +491,21 @@ function runSync(button, action, endpoint, needsConfirm) {
     const originalHtml = button.innerHTML;
     setActionButtonsDisabled(true);
     button.innerHTML = `${action} <i class="fas fa-circle-notch fa-spin"></i>`;
-    setSyncStatus(`${action} running…`);
+    const startedAt = Date.now();
+    console.log(`[sync] ${action} click, sending PUT ${endpoint}`);
+    setSyncStatus(`${action} running… 0s`);
+    const elapsedTimer = setInterval(() => {
+        setSyncStatus(`${action} running… ${Math.round((Date.now() - startedAt) / 1000)}s`);
+    }, 1000);
     const mapId = $("#notion-map-id").val();
     $.ajax({
         method: "PUT",
         url: `/map-it-notion/map-data/${mapId}/${endpoint}`,
         success: async function (report) {
+            console.log(`[sync] ${action} response after ${Date.now() - startedAt}ms`, report);
             try {
                 await reloadMapData();
+                console.log(`[sync] ${action} map reload done ${Date.now() - startedAt}ms`);
                 setSyncStatus(syncReportText(action, report), report && report.aborted ? "error" : "success");
             } catch (error) {
                 console.error(`Error reloading map data: ${error}`);
@@ -504,12 +513,15 @@ function runSync(button, action, endpoint, needsConfirm) {
             }
         },
         error: function (error) {
+            console.log(`[sync] ${action} error after ${Date.now() - startedAt}ms`, error.status, error.statusText);
             const message = (error.responseJSON && error.responseJSON.error)
                 || syncReportText(action, error.responseJSON)
                 || `${action} failed`;
             setSyncStatus(message, "error");
         }
     }).always(() => {
+        clearInterval(elapsedTimer);
+        console.log(`[sync] ${action} request settled ${Date.now() - startedAt}ms`);
         syncRunning = false;
         setActionButtonsDisabled(false);
         button.innerHTML = originalHtml;

@@ -210,13 +210,18 @@ router.put('/map-data/:id/refresh', async function (req, res) {
             return res.status(404).json({ error: 'Notion map not found' })
         }
 
+        const t0 = Date.now()
+        console.log(`[sync] refresh start ${new Date(t0).toISOString()}`)
         let { apiKey, locations } = await fetchNotionLocations(notionMap)
+        console.log(`[sync] refresh notion fetch done ${Date.now() - t0}ms, ${Object.keys(locations).length} locations`)
         let changed = mapService.selectLocationsSinceLastSynced(locations, notionMap.lastSyncedDate)
         console.log(`Map It Notion refresh: ${Object.keys(changed).length} changed of ${Object.keys(locations).length}`)
 
         let enriched = await enrichLocations(apiKey, changed)
+        console.log(`[sync] refresh enrich done ${Date.now() - t0}ms, enriched=${enriched}`)
         let { buildings, added, updated } = mapService.mergeLocations(notionMap.buildings ?? {}, changed)
         await saveBuildings(notionMap, buildings)
+        console.log(`[sync] refresh save done, responding ${Date.now() - t0}ms total`)
         return res.json(mapService.syncReport(buildings, { added, updated, enriched }))
     } catch (error) {
         console.error(`Error refreshing Map It Notion: ${error.stack || error}`)
@@ -233,12 +238,17 @@ router.put('/map-data/:id/backfill', async function (req, res) {
             return res.status(404).json({ error: 'Notion map not found' })
         }
 
+        const t0 = Date.now()
+        console.log(`[sync] backfill start ${new Date(t0).toISOString()}`)
         let { apiKey, locations } = await fetchNotionLocations(notionMap)
+        console.log(`[sync] backfill notion fetch done ${Date.now() - t0}ms`)
         console.log(`Map It Notion backfill: ${Object.keys(locations).length} locations from Notion`)
 
         let enriched = await enrichLocations(apiKey, locations)
+        console.log(`[sync] backfill enrich done ${Date.now() - t0}ms, enriched=${enriched}`)
         let { buildings, added, updated } = mapService.mergeLocations(notionMap.buildings ?? {}, locations)
         await saveBuildings(notionMap, buildings)
+        console.log(`[sync] backfill save done, responding ${Date.now() - t0}ms total`)
         return res.json(mapService.syncReport(buildings, { added, updated, enriched }))
     } catch (error) {
         console.error(`Error backfilling Map It Notion: ${error.stack || error}`)
@@ -284,6 +294,8 @@ async function enrichLocations(apiKey, locations) {
         const before = { ...location }
         const overwrite = location.synced === false
 
+        const enrichStart = Date.now()
+        console.log(`[sync] enrich start: ${location.title} (yelp=${!!location.yelpId} google=${!!location.googleMap} synced=${location.synced})`)
         try {
             if (location.yelpId) {
                 let yelpRawResponse = await yelpFetchBusinessFromId(location.yelpId)
@@ -297,12 +309,14 @@ async function enrichLocations(apiKey, locations) {
             continue
         }
 
+        console.log(`[sync] enrich fetch done: ${location.title} ${Date.now() - enrichStart}ms`)
         const properties = mapService.notionWriteBackProperties(before, location)
         if (properties) {
             enriched++
             location.synced = true
             try {
                 await notionUpdateWithLocation(apiKey, location, properties)
+                console.log(`[sync] enrich write-back done: ${location.title} ${Date.now() - enrichStart}ms`)
             } catch (error) {
                 console.log(`Failed updating Notion for ${location.title}: ${error.message || error}`)
             }
