@@ -158,9 +158,7 @@ router.get('/map-data/:id', async function (req, res) {
         return res.status(404).json({ error: 'Notion map not found' })
     }
     let buildings = notionMap.buildings ?? {}
-    let locations = Object.values(buildings)
-        .filter(location => mapService.hasCoordinates(location))
-        .sort((a, b) => (a.title || '').localeCompare(b.title || ''))
+    let locations = locationsForMap(buildings)
     let report = mapService.syncReport(buildings)
     return res.json({
         locations: locations,
@@ -202,6 +200,21 @@ async function saveBuildings(notionMap, buildings) {
     await notionMap.save()
 }
 
+function locationsForMap(buildings) {
+    return Object.values(buildings)
+        .filter(location => mapService.hasCoordinates(location))
+        .sort((a, b) => (a.title || '').localeCompare(b.title || ''))
+}
+
+/// Sync responses include the full locations list so the client can
+/// re-render pins straight from the response. The follow-up
+/// map-data fetch after sync hung in the Notion embed webview
+/// (server done in ~2s, UI stuck on "running"), leaving pins stale
+/// until page reload - so there is no second fetch anymore.
+function syncResponse(buildings, extras) {
+    return { ...mapService.syncReport(buildings, extras), locations: locationsForMap(buildings) }
+}
+
 /// Incremental sync: only rows edited since the last sync / not yet Synced.
 router.put('/map-data/:id/refresh', async function (req, res) {
     try {
@@ -222,7 +235,7 @@ router.put('/map-data/:id/refresh', async function (req, res) {
         let { buildings, added, updated } = mapService.mergeLocations(notionMap.buildings ?? {}, changed)
         await saveBuildings(notionMap, buildings)
         console.log(`[sync] refresh save done, responding ${Date.now() - t0}ms total`)
-        return res.json(mapService.syncReport(buildings, { added, updated, enriched }))
+        return res.json(syncResponse(buildings, { added, updated, enriched }))
     } catch (error) {
         console.error(`Error refreshing Map It Notion: ${error.stack || error}`)
         return res.status(500).json({ error: 'Sync failed' })
@@ -249,7 +262,7 @@ router.put('/map-data/:id/backfill', async function (req, res) {
         let { buildings, added, updated } = mapService.mergeLocations(notionMap.buildings ?? {}, locations)
         await saveBuildings(notionMap, buildings)
         console.log(`[sync] backfill save done, responding ${Date.now() - t0}ms total`)
-        return res.json(mapService.syncReport(buildings, { added, updated, enriched }))
+        return res.json(syncResponse(buildings, { added, updated, enriched }))
     } catch (error) {
         console.error(`Error backfilling Map It Notion: ${error.stack || error}`)
         return res.status(500).json({ error: 'Backfill failed' })
@@ -272,7 +285,7 @@ router.put('/map-data/:id/cleanup', async function (req, res) {
         }
 
         await saveBuildings(notionMap, buildings)
-        return res.json(mapService.syncReport(buildings, { removed }))
+        return res.json(syncResponse(buildings, { removed }))
     } catch (error) {
         console.error(`Error cleaning up Map It Notion: ${error.stack || error}`)
         return res.status(500).json({ error: 'Cleanup failed' })
