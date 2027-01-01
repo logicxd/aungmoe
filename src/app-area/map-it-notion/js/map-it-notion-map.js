@@ -503,10 +503,18 @@ function runSync(button, action, endpoint, needsConfirm) {
         url: `/map-it-notion/map-data/${mapId}/${endpoint}`,
         success: async function (report) {
             console.log(`[sync] ${action} response after ${Date.now() - startedAt}ms`, report);
+            /* Status first: jQuery .always() does not wait for this
+               async handler, so anything awaited before setSyncStatus
+               can leave the status frozen on "running". */
+            setSyncStatus(syncReportText(action, report), report && report.aborted ? "error" : "success");
             try {
-                await reloadMapData();
-                console.log(`[sync] ${action} map reload done ${Date.now() - startedAt}ms`);
-                setSyncStatus(syncReportText(action, report), report && report.aborted ? "error" : "success");
+                if (report && Array.isArray(report.locations)) {
+                    renderLocations(report.locations);
+                    console.log(`[sync] ${action} pins rendered from response ${Date.now() - startedAt}ms`);
+                } else {
+                    await reloadMapData();
+                    console.log(`[sync] ${action} map reload done ${Date.now() - startedAt}ms`);
+                }
             } catch (error) {
                 console.error(`Error reloading map data: ${error}`);
                 setSyncStatus(`${action} done, but reloading the map failed - reload the page`, "error");
