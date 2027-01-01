@@ -217,8 +217,12 @@ function syncResponse(buildings, extras) {
 
 /// Incremental sync: only rows edited since the last sync / not yet Synced.
 router.put('/map-data/:id/refresh', async function (req, res) {
+    const enteredAt = Date.now()
+    console.log(`[sync] refresh request entered ${new Date(enteredAt).toISOString()}`)
+    res.on('finish', () => console.log(`[sync] refresh response finished ${Date.now() - enteredAt}ms after entry`))
     try {
         let notionMap = await findNotionMap(req.params['id'])
+        console.log(`[sync] mongo lookup done ${Date.now() - enteredAt}ms after entry`)
         if (!notionMap) {
             return res.status(404).json({ error: 'Notion map not found' })
         }
@@ -245,8 +249,12 @@ router.put('/map-data/:id/refresh', async function (req, res) {
 /// Force backfill: fetch every Notion row and merge all of them.
 /// Additive only - never deletes, never erases MongoDB data with blanks.
 router.put('/map-data/:id/backfill', async function (req, res) {
+    const enteredAt = Date.now()
+    console.log(`[sync] backfill request entered ${new Date(enteredAt).toISOString()}`)
+    res.on('finish', () => console.log(`[sync] backfill response finished ${Date.now() - enteredAt}ms after entry`))
     try {
         let notionMap = await findNotionMap(req.params['id'])
+        console.log(`[sync] mongo lookup done ${Date.now() - enteredAt}ms after entry`)
         if (!notionMap) {
             return res.status(404).json({ error: 'Notion map not found' })
         }
@@ -271,8 +279,12 @@ router.put('/map-data/:id/backfill', async function (req, res) {
 
 /// Remove anything that was previously added but was deleted in Notion.
 router.put('/map-data/:id/cleanup', async function (req, res) {
+    const enteredAt = Date.now()
+    console.log(`[sync] cleanup request entered ${new Date(enteredAt).toISOString()}`)
+    res.on('finish', () => console.log(`[sync] cleanup response finished ${Date.now() - enteredAt}ms after entry`))
     try {
         let notionMap = await findNotionMap(req.params['id'])
+        console.log(`[sync] mongo lookup done ${Date.now() - enteredAt}ms after entry`)
         if (!notionMap) {
             return res.status(404).json({ error: 'Notion map not found' })
         }
