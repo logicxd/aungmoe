@@ -409,9 +409,35 @@ async function fetchMapData() {
 function renderLocations(locations) {
     const sheet = document.getElementById("notion-map-detail-sheet");
     if (sheet) { sheet.hidden = true; }
-    /* Reuse the existing clusterer: setLocations -> applyFilter
-       clears and re-adds markers on it. */
-    setLocations(locations);
+    /* Diff against existing markers instead of recreating all of
+       them: creating 600+ AdvancedMarkerElements in one go blocks
+       iOS WebKit's main thread for minutes (status frozen, pins
+       stale), while a sync usually changes one place. */
+    const existing = new Map(mapState.markers.map(entry => [entry.location.id, entry]));
+    const next = [];
+    for (const location of locations) {
+        const entry = existing.get(location.id);
+        if (!entry) {
+            next.push({ location, marker: createMarker(location) });
+            continue;
+        }
+        existing.delete(location.id);
+        if (JSON.stringify(entry.location) !== JSON.stringify(location)) {
+            /* In place: the marker click listener closes over this object. */
+            Object.assign(entry.location, location);
+            entry.marker.position = { lat: location.latitude, lng: location.longitude };
+            entry.marker.title = location.title || "";
+            entry.marker.content = createPinContent(location, ratingBucket(location.overallRating));
+            entry.marker.zIndex = pinZIndex(location);
+        }
+        next.push(entry);
+    }
+    for (const entry of existing.values()) {
+        entry.marker.map = null;
+    }
+    mapState.markers = next;
+    updateFilterCounts();
+    applyFilter(mapState.activeFilter);
 }
 
 async function reloadMapData() {
@@ -509,6 +535,7 @@ function runSync(button, action, endpoint, needsConfirm) {
             setSyncStatus(syncReportText(action, report), report && report.aborted ? "error" : "success");
             try {
                 if (report && Array.isArray(report.locations)) {
+                    await new Promise(resolve => setTimeout(resolve, 50));
                     renderLocations(report.locations);
                     console.log(`[sync] ${action} pins rendered from response ${Date.now() - startedAt}ms`);
                 } else {
