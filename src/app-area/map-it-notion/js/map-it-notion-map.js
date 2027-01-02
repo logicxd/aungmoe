@@ -406,19 +406,19 @@ async function fetchMapData() {
     return res.data;
 }
 
+function renderLocations(locations) {
+    const sheet = document.getElementById("notion-map-detail-sheet");
+    if (sheet) { sheet.hidden = true; }
+    /* Reuse the existing clusterer: setLocations -> applyFilter
+       clears and re-adds markers on it. */
+    setLocations(locations);
+}
+
 async function reloadMapData() {
     console.log("[sync] reloadMapData fetch start");
     const data = await fetchMapData();
     console.log(`[sync] reloadMapData fetch done, ${data.locations.length} locations`);
-    if (mapState.clusterer) {
-        mapState.clusterer.clearMarkers();
-        mapState.clusterer = null;
-    }
-    for (const entry of mapState.markers) {
-        entry.marker.map = null;
-    }
-    mapState.markers = [];
-    setLocations(data.locations);
+    renderLocations(data.locations);
     return data.locations.length;
 }
 
@@ -517,7 +517,7 @@ function runSync(button, action, endpoint, needsConfirm) {
                 }
             } catch (error) {
                 console.error(`Error reloading map data: ${error}`);
-                setSyncStatus(`${action} done, but reloading the map failed - reload the page`, "error");
+                setSyncStatus(`${action} done, but reloading the map failed: ${error && error.message ? error.message : error}`, "error");
             }
         },
         error: function (error) {
